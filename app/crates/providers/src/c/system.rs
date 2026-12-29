@@ -63,6 +63,12 @@ pub(super) struct Used {
     pub(super) url: Option<String>,
 }
 
+impl Used {
+    pub(super) fn names(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.library.name).chain(&self.library.names)
+    }
+}
+
 /// The headers of one library.
 #[derive(Debug, Clone, PartialEq)]
 struct Owner {
@@ -103,6 +109,17 @@ fn bare(name: &str) -> &str {
 
 fn plain(name: &str) -> String {
     bare(unversioned(name)).to_lowercase()
+}
+
+/// True if two package managers can mean one library by the names, such as `glib` and `glib-2.0`, or `sdl` and `sdl2`.
+pub(super) fn is_same_name(one: &str, other: &str) -> bool {
+    let name = |name: &str| {
+        let whole = name.to_lowercase().replace('_', "-");
+        let short = unversioned(bare(&whole)).trim_end_matches(['+', '-']).to_string();
+        // `x264` and `x265` differ only in the number.
+        if short.len() < 3 { whole } else { short }
+    };
+    name(one) == name(other)
 }
 
 /// The names that a package can have that a folder of headers is named after, such as `dbus` for
@@ -444,6 +461,18 @@ fn whole_folders(wanted: &BTreeSet<PathBuf>, shared: &[PathBuf]) -> BTreeSet<Pat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_managers_name_one_library_in_different_ways() {
+        for (one, other) in
+            [("zlib", "ZLIB"), ("glib", "glib-2.0"), ("curl", "libcurl"), ("sdl", "sdl2"), ("freetype", "freetype2"), ("sdl2_image", "SDL2-image"), ("lua", "lua5.4")]
+        {
+            assert!(is_same_name(one, other), "{one} {other}");
+        }
+        for (one, other) in [("x264", "x265"), ("zlib", "zstd"), ("png", "pngpp"), ("sdl2", "sdl2-image")] {
+            assert!(!is_same_name(one, other), "{one} {other}");
+        }
+    }
     use scratchcrew_index::index::provider::without_mark;
     use scratchcrew_testing::Folder;
 

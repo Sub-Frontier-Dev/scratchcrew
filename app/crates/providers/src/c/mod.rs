@@ -162,6 +162,14 @@ impl Project {
     }
 }
 
+/// The libraries of the system that a project uses.
+#[derive(Default)]
+struct OfSystem {
+    used: Vec<Used>,
+    /// The build has its own version of another one, and the list has no entry of that name.
+    is_unnamed: bool,
+}
+
 /// What a project uses: the build facts, the compiler and why one of them is not known.
 struct Seen {
     project: Project,
@@ -194,8 +202,8 @@ impl Seen {
         pkgconfig::packages(&folders, &search.target)
     }
 
-    fn system(&self) -> Result<Vec<Used>> {
-        let Ok((_, search)) = &self.search else { return Ok(Vec::new()) };
+    fn system(&self) -> Result<OfSystem> {
+        let Ok((_, search)) = &self.search else { return Ok(OfSystem::default()) };
         let shared: Vec<PathBuf> = search.shared().cloned().collect();
         let includes = self.facts.as_ref().filter(|facts| facts.compiler.is_some()).map(|facts| facts.includes.as_slice());
         let mut wanted = self.project.includes();
@@ -204,16 +212,20 @@ impl Seen {
         let hidden = |library: &fetched::Fetched| includes.is_none() || library.is_package;
         let held: Vec<PathBuf> = self.fetched()?.iter().filter(|library| hidden(library)).filter_map(|library| library.files().ok()).flatten().collect();
         wanted.retain(|include| !held.iter().any(|file| file.ends_with(&include.path)));
-        let mut found = System::of(&self.packages(), &shared).used(&wanted, includes, &Distribution::of(Path::new("/")));
-        // The build uses its own package, although nobody installed it yet.
-        let missing: Vec<String> = self.fetched()?.into_iter().filter(|library| library.missing.is_some()).map(|library| library.name).collect();
-        found.retain(|Used { library, .. }| !std::iter::once(&library.name).chain(&library.names).any(|name| missing.contains(name)));
-        if self.is_incomplete() {
-            // The build downloads its own version of such a library.
-            let calls = cmake::declared(&self.project.cmake_texts()?.cmake);
-            found.retain(|Used { library, .. }| !std::iter::once(&library.name).chain(&library.names).any(|name| calls.iter().any(|call| cmake::names(call, name))));
-        }
-        Ok(found)
+        let found = System::of(&self.packages(), &shared).used(&wanted, includes, &Distribution::of(Path::new("/")));
+        // The build uses its own version, although nobody downloaded or installed it yet.
+        let fetched = self.fetched()?;
+        let absent: Vec<&str> = fetched.iter().filter(|library| library.is_package || !library.source.is_dir()).map(|library| library.name.as_str()).collect();
+        let (calls, named) = match self.is_incomplete() {
+            true => (cmake::declared(&self.project.cmake_texts()?.cmake), packages::named(&self.project)?),
+            false => Default::default(),
+        };
+        let has = |names: &[&str], used: &Used| used.names().any(|name| names.iter().any(|other| system::is_same_name(other, name)));
+        let is_promised =
+            |used: &Used| has(&named.iter().map(String::as_str).collect::<Vec<_>>(), used) || used.names().any(|name| calls.iter().any(|call| cmake::names(call, name)));
+        let (of_build, used): (Vec<Used>, Vec<Used>) = found.into_iter().partition(|used| has(&absent, used) || is_promised(used));
+        let is_unnamed = of_build.iter().any(|used| !has(&fetched.iter().map(|library| library.name.as_str()).collect::<Vec<_>>(), used));
+        Ok(OfSystem { used, is_unnamed })
     }
 
     /// The libraries that the build downloads. Without a build, the wrap files and the lock file of the project
@@ -255,7 +267,8 @@ impl Seen {
                 if !calls.is_empty()
                     || external::has_downloads(&cmake)
                     || build::is_of_xmake(&self.project)
-                    || packages::has_manager(&self.project) && conan::locked(&self.project)?.is_empty() =>
+                    || packages::has_manager(&self.project) && conan::locked(&self.project)?.is_empty()
+                    || self.system()?.is_unnamed =>
             {
                 let download = Some("run once in the repository: scratchcrew index --build".to_string());
                 Some(Library { missing: Some("the project is not configured, so the libraries that its build downloads are not known".into()), download, ..entry })
@@ -316,7 +329,7 @@ impl Provider for C {
         }];
         found.extend(seen.unknown()?);
         found.extend(seen.fetched()?.iter().map(fetched::Fetched::library));
-        found.extend(seen.system()?.into_iter().map(|used| used.library));
+        found.extend(seen.system()?.used.into_iter().map(|used| used.library));
         for library in &mut found {
             library.of_tree |= library.source.as_ref().is_some_and(|source| source.starts_with(&at.tree));
         }
@@ -332,7 +345,7 @@ impl Provider for C {
     fn origin(&self, at: &Place, library: &Library) -> Result<Origin> {
         let Some(seen) = Seen::of(at)? else { return Ok(Origin::default()) };
         if library.signatures {
-            let url = seen.system()?.into_iter().find(|used| used.library.name == library.name).and_then(|used| used.url);
+            let url = seen.system()?.used.into_iter().find(|used| used.library.name == library.name).and_then(|used| used.url);
             return Ok(origin::of(None, [url.as_deref(), None]));
         }
         let of_library = |found: &fetched::Fetched| found.library().project() == library.project();

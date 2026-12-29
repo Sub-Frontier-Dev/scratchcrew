@@ -40,6 +40,40 @@ fn a_package_of_conan_has_the_sources_of_the_recipe_of_its_work_tree() {
     assert_ne!(one(&bed.of_tree("three", true), "shop/fmt")["of_tree"], true);
 }
 
+/// The system has zlib 1.3.1 and curl, and the code includes both.
+#[test]
+fn a_library_of_the_system_never_stands_for_the_one_that_a_package_manager_names() {
+    let include = "#include <zlib.h>\n#include <curl/curl.h>\n";
+    let cases: [(&str, &[(&str, &str)], &[&str]); 8] = [
+        ("a lock file of Conan", &[("conanfile.txt", "[requires]\nzlib/1.2.13\n"), ("conan.lock", r#"{"requires": ["zlib/1.2.13#abc%1"]}"#)], &["zlib 1.2.13", CURL]),
+        ("Conan before a build", &[("conanfile.txt", "[requires]\nzlib/1.2.13\n")], &["dependencies unresolved", CURL]),
+        ("a recipe of Conan", &[("conanfile.py", "class A:\n    def requirements(self):\n        self.requires('zlib/1.2.13')\n")], &["dependencies unresolved", CURL]),
+        ("vcpkg before a build", &[("vcpkg.json", r#"{"dependencies": ["zlib", {"name": "curl"}]}"#)], &["dependencies unresolved"]),
+        (
+            "a recipe with more than its lock file",
+            &[("conanfile.txt", "[requires]\nzlib/1.2.13\nlibcurl/8.1.0\n"), ("conan.lock", r#"{"requires": ["zlib/1.2.13"]}"#)],
+            &["dependencies unresolved", "zlib 1.2.13"],
+        ),
+        ("a manager for a part of the project", &[("CMakeLists.txt", "project(a)\n"), ("tools/vcpkg.json", r#"{"dependencies": ["zlib"]}"#)], &["dependencies unresolved", CURL]),
+        ("xmake before a run", &[("xmake.lua", "add_requires(\"vcpkg::zlib 1.2.13\", {system = false})\n")], &["dependencies unresolved", CURL]),
+        // The recipe only asks the system for the library.
+        (
+            "a library that Conan takes from the system",
+            &[("conanfile.txt", "[requires]\nfmt/9.1.0\n"), ("conan.lock", r#"{"requires": ["fmt/9.1.0", "zlib/system"]}"#)],
+            &["fmt 9.1.0", CURL, ZLIB],
+        ),
+    ];
+    for (why, files, expected) in cases {
+        let bed = Bed::new();
+        bed.root.file("project/src/main.cpp", include);
+        files.iter().for_each(|(name, text)| drop(bed.root.file(&format!("project/{name}"), text)));
+        let found: Vec<String> = names(&bed.list()).into_iter().filter(|name| *name != GCC).collect();
+        let mut expected = expected.to_vec();
+        expected.sort_unstable();
+        assert_eq!(found, expected, "{why}");
+    }
+}
+
 #[test]
 fn a_package_that_is_not_built_or_not_found_leaves_the_others_in_the_list() {
     let bed = Bed::new();

@@ -4,8 +4,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::LazyLock;
 
 use anyhow::{Context, Result, bail};
+use regex::Regex;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -139,6 +141,13 @@ pub(super) fn name_in(require: &str) -> &str {
     let name = require.rsplit_once("::").map_or(require, |(_, name)| name);
     let name = name.split([' ', '/', '[']).next().unwrap_or(name);
     name.rsplit('@').next().unwrap_or(name)
+}
+
+/// The packages that the build file `text` asks for. Without a run of xmake, a name that the file computes is not known.
+pub(super) fn named(text: &str) -> Vec<String> {
+    static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\badd_requires\s*\(([^)]*)\)").expect("the pattern is valid"));
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["']([^"']+)["']"#).expect("the pattern is valid"));
+    CALL.captures_iter(text).flat_map(|call| NAME.captures_iter(call.get(1).map_or("", |all| all.as_str())).map(|name| name_in(&name[1]).to_string()).collect::<Vec<_>>()).collect()
 }
 
 /// The names of the packages that another one needs and that are not in the answer.

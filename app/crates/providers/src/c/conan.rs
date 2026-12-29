@@ -25,6 +25,8 @@ pub(super) const LOCK: &str = "conan.lock";
 struct Answer {
     graph: Graph,
 }
+/// The version of a package that Conan does not have itself.
+pub(super) const OF_SYSTEM: &str = "system";
 
 #[derive(Deserialize)]
 struct Graph {
@@ -58,8 +60,9 @@ impl Node {
         self.recipe.as_deref() == Some("Editable")
     }
 
+    /// The recipe of a package with the version `system` only asks the system for the library.
     fn is_library(&self) -> bool {
-        self.context.as_deref() != Some("build") && !["Consumer", "Platform"].contains(&self.recipe.as_deref().unwrap_or_default())
+        self.version.as_deref() != Some(OF_SYSTEM) && self.context.as_deref() != Some("build") && !["Consumer", "Platform"].contains(&self.recipe.as_deref().unwrap_or_default())
     }
 }
 
@@ -301,7 +304,7 @@ pub(super) fn locked(project: &Project) -> Result<Vec<Fetched>> {
         let (version, revision) = rest.split_once('#').map_or((rest, None), |(version, revision)| (version, Some(revision.to_string())));
         let version = version.split('@').next().unwrap_or(version);
         let direct = text.contains(&format!("{name}/"));
-        (is_word(name, "_", "._+-") && is_word(version, "_", "._+-")).then(|| Fetched {
+        (version != OF_SYSTEM && is_word(name, "_", "._+-") && is_word(version, "_", "._+-")).then(|| Fetched {
             name: name.into(),
             version: version.into(),
             revision,

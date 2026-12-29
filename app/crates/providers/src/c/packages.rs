@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use anyhow::Result;
+
 use super::fetched::Fetched;
 use super::{Project, build::Kind, conan, vcpkg, xmake};
 use crate::files;
@@ -55,6 +57,26 @@ pub(super) fn of(project: &Project, run: &Run) -> Packages {
 /// True if a package manager has a file in the project.
 pub(super) fn has_manager(project: &Project) -> bool {
     conan::file(project).is_some() || vcpkg::manifest(project).is_some()
+}
+
+/// The names of the packages in the files of all package managers, also while none of them can say what it takes.
+pub(super) fn named(project: &Project) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    for path in &project.build_files {
+        found.extend(match files::name(path).as_str() {
+            vcpkg::MANIFEST => vcpkg::named(path),
+            conan::LOCK => conan::named(path).inspect_err(|e| eprintln!("{e:#}")).unwrap_or_default(),
+            xmake::FILE => xmake::named(&files::text(path)?),
+            name if name.starts_with("conanfile.") => conan::references(&files::text(path)?),
+            _ => Vec::new(),
+        });
+    }
+    // An entry of a lock file has the version too.
+    let name = |entry: String| match entry.split_once('/') {
+        Some((name, version)) => (version.split(['#', '@']).next() != Some(conan::OF_SYSTEM)).then(|| name.to_string()),
+        None => Some(entry),
+    };
+    Ok(found.into_iter().filter_map(name).collect())
 }
 
 /// The names of the packages that are built on this computer.

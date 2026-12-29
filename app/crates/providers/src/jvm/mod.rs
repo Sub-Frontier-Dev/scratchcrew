@@ -8,6 +8,7 @@ mod build;
 mod catalog;
 mod content;
 mod declarations;
+mod filled;
 mod java;
 mod maven;
 mod plugins;

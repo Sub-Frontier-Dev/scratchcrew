@@ -303,7 +303,7 @@ fn missing(lines: &[Value]) -> Vec<(String, String)> {
 #[test]
 fn a_build_that_got_no_library_names_each_one_with_one_reason_and_counts_for_no_other_tree() {
     let refused = "[ERROR] io.demo:one:pom:1.0 (absent): Could not transfer artifact io.demo:one:pom:1.0 from/to corp (https://me:word@host.example/token/m2): Connection refused";
-    let of_gradle = ["one\\t1.0", "two\\t"].map(|library| format!("printf 'SCRATCHCREW-UNRESOLVED\\tio.demo\\t{library}\\tdirect\\tConnection refused\\n'\n")).concat();
+    let of_gradle = ["one\\t1.0", "two\\t"].map(|library| format!("printf 'SCRATCHCREW-UNRESOLVED\\tio.demo\\t{library}\\tdirect\\tother\\tConnection refused\\n'\n")).concat();
     let gradle = [("settings.gradle", ""), ("build.gradle", "dependencies {\n  implementation 'io.demo:one:1.0'\n  api(\"io.demo:two\")\n}\n")];
     let failing = "echo 'FAILURE: Plugin [id: x] was not found' >&2; exit 1\n".to_string();
     for (tool, files, program, reason) in [
@@ -410,10 +410,10 @@ fn a_server_without_an_answer_takes_only_its_own_libraries() {
     let of_gradle = |first: &str, status: u8| {
         format!(
             "case \"$*\" in *-Dscratchcrew.silent=corp.example*) printf 'SCRATCHCREW-LIB\\tio.demo\\tone\\t1.0\\tdirect\\t%s\\t\\n' \"$HOME/.m2/repository/io/demo/one/1.0/one-1.0.jar\"\n\
-            printf 'SCRATCHCREW-UNRESOLVED\\tio.demo\\ttwo\\t1.0\\tdirect\\tCould not find io.demo:two:1.0.\\n';;\n*) printf '{first}'; exit {status};; esac\n"
+            printf 'SCRATCHCREW-UNRESOLVED\\tio.demo\\ttwo\\t1.0\\tdirect\\tabsent\\tCould not find io.demo:two:1.0.\\n';;\n*) printf '{first}'; exit {status};; esac\n"
         )
     };
-    let lost = "SCRATCHCREW-SILENT\\thttps://corp.example/token/two.pom\\trefused\\nSCRATCHCREW-UNRESOLVED\\tio.demo\\tone\\t1.0\\tdirect\\trefused\\n";
+    let lost = "SCRATCHCREW-SILENT\\thttps://corp.example/token/two.pom\\trefused\\nSCRATCHCREW-UNRESOLVED\\tio.demo\\tone\\t1.0\\tdirect\\thttps://corp.example/token/two.pom\\trefused\\n";
     let of_file = "FAILURE: Build failed\\n> Could not resolve io.demo:p:1.\\n   > Could not get resource '\\''https://corp.example/token/p.pom'\\''.\\n      > refused\\n* Try:\\n> Run with --info\\n";
     let of_plugin = "FAILURE: Plugin [id: '\\''p'\\''] was not found\\n  Searched in the following repositories:\\n    maven(https://corp.example/token/m2)\\n    maven2(https://plugins.gradle.org/m2/)\\n    Gradle Central Plugin Repository\\n";
     let build = "dependencies {\n  implementation 'io.demo:one:1.0'\n  implementation 'io.demo:two:1.0'\n}\n";
@@ -437,4 +437,44 @@ fn a_server_without_an_answer_takes_only_its_own_libraries() {
         assert_eq!(of("io.demo.two 1.0").as_deref(), Some(format!("the build did not get it: {why}").as_str()), "{}", seen());
         assert!(of("io.demo.one 1.0").is_some_and(|why| !why.contains("did not get")), "{}", seen());
     }
+}
+
+/// The first run has what lies in the cache of Gradle, also from the server that gives no answer.
+#[test]
+fn a_run_without_a_silent_server_only_adds_to_the_first_one_and_each_library_keeps_its_own_reason() {
+    let (bed, tree) = (Bed::new(), Folder::new("scratchcrew-jvm"));
+    tree.file("build.gradle", "");
+    let jar = |name: &str, version: &str| format!("printf 'SCRATCHCREW-LIB\\tio.demo\\t{name}\\t{version}\\tdirect\\t\\t%s\\n' \"$HOME/x.jar\"\n");
+    let lost = |name: &str, reason: &str, why: &str| format!("printf 'SCRATCHCREW-UNRESOLVED\\tio.demo\\t{name}\\t1.0\\tdirect\\t{reason}\\t{why}\\n'\n");
+    let server = "https://corp.example/token/x.pom";
+    let first = [
+        jar("cached", "1.0"),
+        lost("gone", server, "refused"),
+        lost("snap", server, "refused"),
+        lost("other", server, "refused"),
+        lost("new", "other", "only for version 17"),
+        format!("printf 'SCRATCHCREW-SILENT\\t{server}\\trefused\\n'\n"),
+    ];
+    let next = [
+        jar("cached", "2.0"),
+        jar("other", "1.0"),
+        lost("gone", "absent", "Could not find it"),
+        lost("snap", "absent", "Could not find it"),
+        lost("new", "other", "only for version 17"),
+        lost("of-other", "absent", "Could not find it"),
+    ];
+    bed.home.file("x.jar", "x");
+    bed.home.program("tool", &format!("#!/bin/sh\ncase \"$*\" in *-Dscratchcrew.silent=*)\n{};; *)\n{};; esac\n", next.concat(), first.concat()));
+    let output = bed.command(&tree, &["list"]).env("SCRATCHCREW_GRADLE", bed.home.join("tool")).env("SCRATCHCREW_BUILD_IN", &tree.0).output().unwrap();
+    let lines: Vec<Value> = String::from_utf8(output.stdout).unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let found: Vec<_> = missing(&lines).into_iter().filter(|(name, _)| name.starts_with("io.")).collect();
+    let see = "the build did not get it. The entry \"dependencies\" says why";
+    let of = |name: &str| found.iter().filter(|(own, _)| own.starts_with(&format!("io.demo.{name} "))).cloned().collect::<Vec<_>>();
+    for name in ["cached", "other"] {
+        assert!(matches!(&of(name)[..], [(own, why)] if own.starts_with(&format!("io.demo.{name} 1.0")) && !why.contains("did not get")), "{found:?}");
+    }
+    for (name, why) in [("gone", see), ("snap", see), ("of-other", see), ("new", "the build did not get it: only for version 17")] {
+        assert_eq!(of(name), [(format!("io.demo.{name} 1.0"), why.to_string())], "{found:?}");
+    }
+    assert!(missing(&lines).iter().any(|(name, why)| name.starts_with("dependencies") && why.contains("no file from https://corp.example: refused")), "{lines:?}");
 }

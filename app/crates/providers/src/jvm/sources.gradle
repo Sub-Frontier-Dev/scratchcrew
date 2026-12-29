@@ -98,7 +98,9 @@ allprojects { project ->
                         }
                         if (server != null) println(["SCRATCHCREW-SILENT", server, (cause.message ?: "it gave no answer").replaceAll("\\s+", " ")].join("\t"))
                         def at = it.attempted
-                        println(["SCRATCHCREW-UNRESOLVED", at.group, at.module, at.version, it.from == result.root ? "direct" : "transitive",
+                        // The server that is the reason, or that each server that was asked does not have it.
+                        def reason = server ?: cause.class.name.contains("NotFound") ? "absent" : "other"
+                        println(["SCRATCHCREW-UNRESOLVED", at.group, at.module, at.version, it.from == result.root ? "direct" : "transitive", reason,
                                  (cause.message ?: it.failure.message ?: "").replaceAll("\\s+", " ")].join("\t"))
                     }
                     conf.incoming.artifactView { it.lenient(true) }.artifacts.each {

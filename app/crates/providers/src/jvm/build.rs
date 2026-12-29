@@ -8,6 +8,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::filled::filled;
 use super::java::{self, Java};
 use super::silent::{self, Silent};
 use super::{Tool, build_files, catalog, content, maven, safe, toolchain};
@@ -215,6 +216,14 @@ impl Build {
         Ok(Some(Build { libraries, ..build }))
     }
 
+    /// What this run told, and from the `next` one only what is missing here.
+    fn filled_by(self, mut platforms: BTreeMap<PathBuf, Coordinate>, next: Build, more: BTreeMap<PathBuf, Coordinate>) -> (Build, BTreeMap<PathBuf, Coordinate>) {
+        let known: BTreeSet<_> = platforms.values().map(Coordinate::key).collect();
+        platforms.extend(more.into_iter().filter(|(_, at)| !known.contains(&at.key())));
+        let libraries = filled(self.libraries, next.libraries);
+        (Build { libraries, jdk: self.jdk.or(next.jdk), gradle: self.gradle.or(next.gradle), ..self }, platforms)
+    }
+
     /// The same build with what the platforms of these pom files manage.
     fn with_platforms(self, poms: BTreeMap<PathBuf, Coordinate>) -> Build {
         let is_public = |at: &Coordinate| self.libraries.iter().any(|library| library.at == *at && library.public);
@@ -397,19 +406,26 @@ fn gradle(runner: &Runner, state: &Path, offline: bool) -> Result<Build> {
     if offline {
         arguments.push("--offline".into());
     }
-    let (done, silent) = silent::run_without(offline, |silent| {
+    let (runs, _) = silent::run_without(offline, |silent| {
         let hosts = silent.hosts().collect::<Vec<_>>().join(",");
         let without = (!hosts.is_empty()).then(|| format!("-Dscratchcrew.silent={hosts}"));
         runner.run(&[arguments.clone(), without.into_iter().collect()].concat())
     })?;
-    let (mut build, platforms) = told_by_gradle(&runner.answer(&done)?);
-    // Without its server, a library only counts as absent.
-    build.libraries.iter_mut().filter_map(|library| library.unresolved.as_mut()).for_each(|why| *why = silent.why().unwrap_or_else(|| why.clone()));
+    let mut all: Option<(Build, BTreeMap<PathBuf, Coordinate>)> = None;
+    for run in runs {
+        let (next, more) = told_by_gradle(&runner.answer(&run.done)?, run.without.as_deref());
+        all = Some(match all {
+            Some((build, platforms)) => build.filled_by(platforms, next, more),
+            None => (next, more),
+        });
+    }
+    let (build, platforms) = all.context("Gradle did not run")?;
     Ok(build.with_platforms(platforms))
 }
 
-/// The answer of the script, and the pom file of each platform.
-fn told_by_gradle(text: &str) -> (Build, BTreeMap<PathBuf, Coordinate>) {
+/// The answer of the script, and the pom file of each platform. `without`: why the servers that this run left out are
+/// missing. One of them can have a library that no other server has.
+fn told_by_gradle(text: &str, without: Option<&str>) -> (Build, BTreeMap<PathBuf, Coordinate>) {
     let (mut build, mut platforms, mut libraries) = (Build::default(), BTreeMap::new(), BTreeMap::<Coordinate, Artifact>::new());
     // One library can come from another repository in each module of the project.
     let (mut repositories, mut origins) = (Vec::new(), BTreeMap::<Coordinate, Vec<bool>>::new());
@@ -429,12 +445,17 @@ fn told_by_gradle(text: &str) -> (Build, BTreeMap<PathBuf, Coordinate>) {
                 }
             }
             ["SCRATCHCREW-JDK", home, ..] => build.jdk = Some(home.into()),
-            ["SCRATCHCREW-UNRESOLVED", group, artifact, version, direct, ref why @ ..] => {
+            ["SCRATCHCREW-UNRESOLVED", group, artifact, version, direct, reason, ref why @ ..] => {
                 let version = if version.is_empty() { "unresolved" } else { version };
                 let Some(at) = Coordinate::new(group, artifact, version) else { continue };
                 let library = unresolved.entry(at.clone()).or_insert_with(|| Artifact { at, ..Default::default() });
                 library.direct |= direct == "direct";
-                library.unresolved = Some(servers_only(&why.join(" ")).chars().take(MOST_OF_REASON).collect());
+                let why = match (reason, without) {
+                    ("absent", Some(without)) => without.to_string(),
+                    ("absent" | "other", _) => servers_only(&why.join(" ")).into_owned(),
+                    (server, _) => silent::no_file(server, &why.join(" ")),
+                };
+                library.unresolved = Some(why.chars().take(MOST_OF_REASON).collect());
             }
             // A plugin marker has no code. The library that it points to has its own line.
             ["SCRATCHCREW-LIB", group, artifact, version, direct, sources, binary] if !artifact.ends_with(".gradle.plugin") => {
@@ -488,7 +509,7 @@ fn without_silent(
     of_project: impl Fn(&[String]) -> Result<maven::Sources>,
 ) -> Result<(Vec<String>, Silent)> {
     let mut web = if offline { vec!["-o".to_string()] } else { Vec::new() };
-    let (done, silent) = silent::run_without(offline, |silent| {
+    let (mut runs, silent) = silent::run_without(offline, |silent| {
         let is_first = silent.why().is_none();
         let (mut asked, mut done) = (if is_first { BTreeSet::new() } else { hosts(&of_settings()?) }, None);
         loop {
@@ -508,7 +529,8 @@ fn without_silent(
             done = Some(answer);
         }
     })?;
-    runner.answer(&done)?;
+    let last = runs.pop().context("Maven did not run")?;
+    runner.answer(&last.done)?;
     Ok((web, silent))
 }
 
@@ -668,7 +690,7 @@ mod tests {
         let text = "noise\nSCRATCHCREW-GRADLE\t8.10\t/g\nSCRATCHCREW-JDK\t/jdk\nSCRATCHCREW-POM\t/p.pom\tio.demo\tbom\t1\n\
             SCRATCHCREW-LIB\tio.demo\tcore\t1.0\ttransitive\t\t/core.jar\nSCRATCHCREW-LIB\tio.demo\tcore\t1.0\tdirect\t/core-sources.jar\t\n\
             SCRATCHCREW-LIB\tx\tx.gradle.plugin\t1\tdirect\t\t\nSCRATCHCREW-LIB\t..\tbad\t1\tdirect\t\t\n";
-        let (build, platforms) = told_by_gradle(text);
+        let (build, platforms) = told_by_gradle(text, None);
         assert_eq!(build.gradle.unwrap().version, "8.10");
         assert_eq!((build.jdk, platforms.len(), build.libraries.len()), (Some("/jdk".into()), 1, 1));
         let core = &build.libraries[0];
@@ -677,11 +699,11 @@ mod tests {
 
     #[test]
     fn a_library_that_gradle_did_not_get_is_in_the_build_with_the_reason() {
-        let text = "SCRATCHCREW-UNRESOLVED\tio.demo\tcore\t1.0\tdirect\tCould not resolve io.demo:core:1.0. No answer from 'https://user:word@host/core.pom'\n\
-            SCRATCHCREW-UNRESOLVED\tio.demo\tcore\t1.0\ttransitive\tCould not resolve io.demo:core:1.0.\n\
-            SCRATCHCREW-UNRESOLVED\tio.demo\tbare\t\ttransitive\tnothing gives a version\n\
-            SCRATCHCREW-UNRESOLVED\tio.demo\tother\t1.0\tdirect\tnot in this configuration\nSCRATCHCREW-LIB\tio.demo\tother\t1.0\tdirect\t\t/other.jar\n";
-        let (build, _) = told_by_gradle(text);
+        let text = "SCRATCHCREW-UNRESOLVED\tio.demo\tcore\t1.0\tdirect\tother\tCould not resolve io.demo:core:1.0. No answer from 'https://user:word@host/core.pom'\n\
+            SCRATCHCREW-UNRESOLVED\tio.demo\tcore\t1.0\ttransitive\tother\tCould not resolve io.demo:core:1.0.\n\
+            SCRATCHCREW-UNRESOLVED\tio.demo\tbare\t\ttransitive\tother\tnothing gives a version\n\
+            SCRATCHCREW-UNRESOLVED\tio.demo\tother\t1.0\tdirect\tother\tnot in this configuration\nSCRATCHCREW-LIB\tio.demo\tother\t1.0\tdirect\t\t/other.jar\n";
+        let (build, _) = told_by_gradle(text, None);
         let told: Vec<_> = build.libraries.iter().map(|l| (l.at.to_string(), l.direct, l.unresolved.clone().unwrap_or_default())).collect();
         assert_eq!(told[0], ("io.demo:bare:unresolved".to_string(), false, "nothing gives a version".to_string()));
         assert!(told[1].1 && told[1].2.starts_with("Could not resolve io.demo:core:1.0.") && !told[1].2.contains("word"), "{told:?}");

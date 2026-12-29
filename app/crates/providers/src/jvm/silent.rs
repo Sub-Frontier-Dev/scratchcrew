@@ -87,7 +87,7 @@ pub(super) fn host(address: &str) -> Option<String> {
     Url::parse(address).ok()?.host_str().map(String::from)
 }
 
-fn no_file(server: &str, cause: &str) -> String {
+pub(super) fn no_file(server: &str, cause: &str) -> String {
     servers_only(&format!("no file from {server}: {cause}")).into_owned()
 }
 
@@ -112,14 +112,24 @@ pub(super) fn said_of_server(line: &str) -> Option<String> {
     told_by_maven(line).next().map(|(server, _, cause)| no_file(server, cause))
 }
 
-/// Runs a build, and again as long as it names one more server that gave no answer. If it fails without
-/// them too, the first output counts, as it names the real cause.
-pub(super) fn run_without(offline: bool, mut run: impl FnMut(&Silent) -> Result<Output>) -> Result<(Output, Silent)> {
+/// The output of one run, and why the servers that it left out are missing.
+pub(super) struct Run {
+    pub done: Output,
+    pub without: Option<String>,
+}
+
+/// Runs a build, and again as long as it names one more server that gave no answer. Gives each run that ended well, the
+/// first one first. If none did, the first run is the only one, as it names the real cause.
+pub(super) fn run_without(offline: bool, mut run: impl FnMut(&Silent) -> Result<Output>) -> Result<(Vec<Run>, Silent)> {
     let mut silent = Silent::default();
-    let first = run(&silent)?;
-    let mut again = None;
-    while !offline && silent.learn(again.as_ref().unwrap_or(&first)) {
-        again = Some(run(&silent)?);
+    let mut runs = vec![Run { done: run(&silent)?, without: None }];
+    while !offline && runs.last().is_some_and(|last| silent.learn(&last.done)) {
+        runs.push(Run { done: run(&silent)?, without: silent.why() });
     }
-    Ok((again.filter(|done| done.status.success()).unwrap_or(first), silent))
+    if runs.iter().any(|run| run.done.status.success()) {
+        runs.retain(|run| run.done.status.success());
+    } else {
+        runs.truncate(1);
+    }
+    Ok((runs, silent))
 }

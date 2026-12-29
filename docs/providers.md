@@ -313,6 +313,12 @@ A server that you name here can have private packages. So a package from it does
 
 Some addresses come from a file of a project or of a package, such as a gem server in `Gemfile.lock` or the repository in a rockspec. The built-in providers follow such an address only if it leads to a public host, also after a redirect. `scratchcrew` gives each provider the variable `SCRATCHCREW_ALLOW_HOSTS`, a JSON list of the hosts of the setting [`allow_hosts`](configuration.md), and these hosts count as well. So a server in your own network needs an entry there.
 
+If a server of a Java build gives no answer or refuses a file, the libraries of the other servers stay in the list. Three limits come from the build tools:
+
+- Maven waits very long for a server that accepts the connection and then never answers. The build then ends with its time limit and counts as failed. The list gives the reason.
+- If a server gives Maven no answer, Maven leaves out each server of the same host, also one with another port.
+- If a server gives Gradle a server error for one library, such as the status 500, Gradle does not ask this server again in the same build. The other libraries of this server then come without code, unless the cache of Gradle has them.
+
 While the [way to the web is closed](web-tools.md#when-the-web-does-not-answer), a provider gets the variable `SCRATCHCREW_WEB_CLOSED`. Its value is the JSON of the cause, with the list `reached` of the sites that answered before. The built-in providers then ask no registry, except a site of that list, and fail at once. A provider of your own can do the same.
 
 The built-in providers also start no program that downloads by itself, because such a program does not say which sites it asks:

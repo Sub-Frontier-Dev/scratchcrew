@@ -78,7 +78,8 @@ struct Group {
 
 /// True if the row has the qualified name `wanted`, whose parts have a dot between them, in small letters.
 fn is_qualified(row: &Row, wanted: &str) -> bool {
-    let own = row.qualified.to_lowercase();
+    let own = row.qualified.rsplit_once('.').map_or(row.qualified.clone(), |(owner, name)| format!("{owner}.{}", names::one_form(name)));
+    let own = own.to_lowercase();
     let own = own.rsplit_once('#').map_or(own.as_str(), |(plain, _)| plain);
     // The parameters of a template are a part of its name.
     let own = format!(".{own}");
@@ -105,7 +106,7 @@ pub fn rows(answer: &Value, project: &str) -> Vec<Row> {
             // Rust writes a name that is a word of the language with `r#` in front.
             let name = name.strip_prefix("r#").unwrap_or(name);
             let name = name.split_once('#').map(|(plain, _)| plain).filter(|plain| !plain.is_empty()).unwrap_or(name);
-            let row = Row { qualified, name: name.to_string(), kind: kind.to_string(), file: group.file.clone() };
+            let row = Row { qualified, name: names::one_form(name).into_owned(), kind: kind.to_string(), file: group.file.clone() };
             if !out.contains(&row) {
                 out.push(row);
             }

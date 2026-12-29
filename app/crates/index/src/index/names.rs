@@ -10,7 +10,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::lookup::{Row, Scope, any_case, rows};
-pub(super) use super::spelled::{is_same, parts, stem};
+use super::spelled::pattern;
+pub(super) use super::spelled::{is_same, one_form, parts, stem};
 use super::{AT_ONCE, Indexer};
 
 const TOOL: &str = "search_graph";
@@ -31,7 +32,7 @@ pub(super) struct Named {
 
 /// The pattern of the names that are `name`. Its last sign can belong to the code around it, see [`stem`].
 fn whole(name: &str) -> String {
-    let (plain, all) = (any_case(stem(name)), any_case(name));
+    let (plain, all) = (pattern(stem(name)), pattern(name));
     match all.strip_prefix(&plain) {
         Some(last) if !last.is_empty() => format!("^{plain}({last})?$"),
         _ => format!("^{all}$"),
@@ -91,7 +92,7 @@ impl Indexer {
                 if !similar {
                     return (at, me.exactly(&project, &name, &raw).await);
                 }
-                let input = json!({"name_pattern": any_case(stem(&name))});
+                let input = json!({"name_pattern": pattern(stem(&name))});
                 let (mut found, others) = tokio::join!(me.exactly(&project, &name, &raw), me.page(&project, input, MOST_SIMILAR));
                 found.is_cut |= others.is_cut;
                 add(&mut found.rows, others.rows);
@@ -107,7 +108,7 @@ impl Indexer {
     /// than `most`, those with exactly this name come first.
     pub async fn named_text(self: &Arc<Self>, tree: Option<&Path>, project: &str, name: &str, most: usize) -> Result<String> {
         let ask = |pattern: String| json!({"project": project, "name_pattern": pattern, "limit": most, "fields": ["signature", "return_type"]});
-        let all = self.graph_text_in(tree, TOOL, ask(any_case(stem(name)))).await?;
+        let all = self.graph_text_in(tree, TOOL, ask(pattern(stem(name)))).await?;
         let has = |text: &str, line: &str| text.lines().any(|other| other.trim() == line);
         if !has(&all, "has_more: true") {
             return Ok(all);
@@ -138,7 +139,7 @@ names += [(f"p.c{n}", "get", "Method") for n in range(600)] + [("p.Late<A.B>", "
 names += [("p.a", "OTHER", "Class")] * 20 + [("p.a", "Matrix", "Class"), ("p.a", "Other", "Class"), ("p.a", "ROWS#macro", "Macro"), ("p.a", "rowsOf", "Class")]
 names += [("p.z", "version", "Class"), ("p.a", "VERSION#macro", "Macro"), ("p.a.HashTable", "fill", "Method"), ("p.a.HashTable<A>", "fill", "Method"), ("p.z.Table", "fill", "Method")]
 names += [("p.z.Money", "saver", "Method"), ("p.z.Money", "save!", "Method"), ("p.z.Money", "save", "Method"), ("p.z.Money", "saved?", "Method"), ("p.z.Money", "size=", "Method"), ("p.z", "Size", "Class"), ("p.z", "dialog", "Class"), ("p.z", "log", "Macro")]
-names += [("p.z", "operator<<", "Function"), ("p.z.Table", "operator()", "Method"), ("p.z", "Kind", "Class"), ("p.z.Money", "[]=", "Method"), ("p.z", "$store", "Variable"), ("p.z", "`a b`", "Function"), ("p.z", "r#type", "Function")]
+names += [("p.z", "operator<<", "Function"), ("p.z.Table", "operator()", "Method"), ("p.z", "operator <=", "Function"), ("p.z", "Kind", "Class"), ("p.z.Money", "[]=", "Method"), ("p.z", "$store", "Variable"), ("p.z", "`a b`", "Function"), ("p.z", "r#type", "Function")]
 def plain(name):
     return name if name.startswith("r#") else name.split("#")[0]
 def answer(asked):
@@ -189,6 +190,9 @@ for line in sys.stdin:
             ("Table::fill", "  z.Table.fill (Method) in p: ", ": 3 definitions"),
             ("Table<int>::fill()", "  z.Table.fill (Method) in p: ", ": 3 definitions"),
             ("operator<<", "  z.operator<< (Function) in p: ", ": 1 definitions"),
+            ("operator<=", "  z.operator <= (Function) in p: ", ": 1 definitions"),
+            ("std::operator <=(A, B)", "  z.operator <= (Function) in p: ", ": 1 definitions"),
+            ("const Matrix&", "  a.Matrix (Class) in p: ", "at least "),
             ("z::Table::operator()(int)", "  z.Table.operator() (Method) in p: ", ": 1 definitions"),
             ("Money#save!", "  z.Money.save! (Method) in p: ", ": 4 definitions"),
             ("save", "  z.Money.save (Method) in p: ", ": 4 definitions"),

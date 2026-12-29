@@ -1,6 +1,10 @@
 //! How people and compilers write the name of a definition: with its owner in front, with parameters behind, and
 //! with the signs that a language allows in a name. This module owns the rule which part of such a text is the name.
 
+use std::borrow::Cow;
+
+use super::lookup::any_case;
+
 /// What can stand between an owner and its member. The longer ones come first.
 const SEPARATORS: [&str; 11] = ["::", "->", "?.", "&.", "!!.", ".", ":", "/", "\\", "#", "@"];
 /// The characters of a name that has no letters, such as `==` and `[]=`.
@@ -10,6 +14,30 @@ const SIGNS: &str = "+-*/%<=>!~^&|?:@[].";
 const LAST: [char; 3] = ['!', '?', '='];
 /// The word in front of the signs of an operator in C++ and C#.
 const OPERATOR: &str = "operator";
+/// Words that languages write in front of the name of a type, a function or a variable.
+const IN_FRONT: [&str; 21] = [
+    "class",
+    "const",
+    "constexpr",
+    "def",
+    "enum",
+    "extern",
+    "final",
+    "fn",
+    "fun",
+    "func",
+    "function",
+    "inline",
+    "interface",
+    "mut",
+    "new",
+    "static",
+    "struct",
+    "typename",
+    "union",
+    "virtual",
+    "volatile",
+];
 /// The characters that make a text a regular expression.
 const OF_PATTERNS: [char; 10] = ['^', '$', '|', '(', '[', '*', '+', '?', '{', '\\'];
 
@@ -26,7 +54,40 @@ pub(super) fn stem(name: &str) -> &str {
 
 /// True if a definition with the name `own` is the one that `name` asks for, in any case of the letters.
 pub(super) fn is_same(own: &str, name: &str) -> bool {
+    let own = one_form(own);
     own.eq_ignore_ascii_case(name) || own.eq_ignore_ascii_case(stem(name))
+}
+
+/// The name of a definition as [`parts`] gives it. The graph program keeps the spaces of the code, as in `operator <<`.
+pub(super) fn one_form(own: &str) -> Cow<'_, str> {
+    let operator = own.strip_prefix(OPERATOR).filter(|signs| signs.contains(' ')).and_then(operator);
+    operator.map_or(Cow::Borrowed(own), |(name, _)| Cow::Owned(name))
+}
+
+/// The regular expression of `name` in any case of its letters. An operator can have spaces around its signs.
+pub(super) fn pattern(name: &str) -> String {
+    let Some(signs) = name.strip_prefix(OPERATOR).filter(|signs| signs.starts_with(|c| !is_of_word(c))) else { return any_case(name) };
+    let mut pattern = any_case(OPERATOR);
+    let mut before = 'r';
+    for c in signs.chars() {
+        if is_of_word(before) != is_of_word(c) && c != ' ' && before != ' ' {
+            pattern.push_str(" *");
+        }
+        pattern.push_str(&any_case(c.encode_utf8(&mut [0; 4])));
+        before = c;
+    }
+    pattern
+}
+
+/// `text` without the words in front of a name, as in `const Name&`.
+fn without_words_in_front(mut text: &str) -> &str {
+    while let Some((word, name)) = text.split_once(' ')
+        && IN_FRONT.contains(&word)
+        && name.trim_start().starts_with(is_of_word)
+    {
+        text = name.trim_start();
+    }
+    text
 }
 
 /// True if `raw` is a regular expression and no name.
@@ -47,6 +108,7 @@ fn read(raw: &str) -> (Vec<String>, bool) {
     for quote in ['"', '\''] {
         rest = rest.strip_prefix(quote).and_then(|text| text.strip_suffix(quote)).unwrap_or(rest);
     }
+    rest = without_words_in_front(rest);
     // Haskell and F# put an operator into brackets.
     rest = rest.strip_prefix('(').and_then(|text| text.strip_suffix(')')).filter(|text| only_signs(text).is_some()).unwrap_or(rest);
     loop {
@@ -177,7 +239,15 @@ mod tests {
             ("'name'", &["name"]),
             ("*args", &["args"]),
             ("Type::", &["Type"]),
-            ("const Foo&", &["const"]),
+            ("const Foo&", &["Foo"]),
+            ("static const ns::Foo<const T>& x", &["ns", "Foo"]),
+            ("struct tm", &["tm"]),
+            ("fn run(&self)", &["run"]),
+            ("const char", &["char"]),
+            ("class", &["class"]),
+            ("new", &["new"]),
+            ("inline operator<<", &["operator<<"]),
+            ("constant Foo", &["constant"]),
             ("a.b.c d", &["a", "b", "c"]),
             // C++ and C#.
             ("operator<<", &["operator<<"]),
@@ -238,6 +308,24 @@ mod tests {
             assert!(is_same(plain, name) && is_same(&name.to_uppercase(), name), "{name}");
         }
         assert!(!is_same("save!", "save"));
+    }
+
+    #[test]
+    fn an_operator_is_the_same_with_and_without_spaces() {
+        for (own, name) in [
+            ("operator <<", "operator<<"),
+            ("operator<<", "operator<<"),
+            ("operator ()", "operator()"),
+            ("operator\"\" _km", "operator\"\"_km"),
+            ("operator  bool", "operator bool"),
+        ] {
+            assert!(is_same(own, name), "{own}");
+        }
+        assert!(!is_same("operator <", "operator<<") && !is_same("operators", "operator"));
+        assert_eq!(pattern("operator<<"), format!("{} *<<", any_case("operator")));
+        assert_eq!(pattern("operator bool"), any_case("operator bool"));
+        assert_eq!(pattern("operator\"\"_k"), format!("{} *\"\" *_[kK]", any_case("operator")));
+        assert_eq!(pattern("operators"), any_case("operators"));
     }
 
     #[test]

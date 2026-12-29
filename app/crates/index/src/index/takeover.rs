@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use super::lookup::Found;
 use super::made_from::Uses;
+use super::one_library::Turn;
 use super::provider::RULES;
 use super::{Catalog, Entry, Extra, Indexer, build_files, cache, read_json, write_json};
 use scratchcrew_base::git;
@@ -338,7 +339,7 @@ impl Indexer {
         // A folder that no repository names has no known files, and its graph is built all the same.
         let at = place(tree).ok();
         let before = at.as_ref().and_then(|place| known_files(&place.tree, true));
-        let project = self.index_folder(tree, None).await?;
+        let project = self.index_folder(tree, None, &mut Turn::free()).await?;
         let files = before.filter(|before| at.as_ref().and_then(|place| known_files(&place.tree, true)).as_ref() == Some(before));
         Ok(Graph { project, files, lender: None })
     }

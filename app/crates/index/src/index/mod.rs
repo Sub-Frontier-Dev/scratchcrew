@@ -116,6 +116,8 @@ struct Asks<'a> {
     /// The projects of the last index.
     before: &'a BTreeSet<String>,
     known: Known,
+    /// The places of the libraries that run at once.
+    turns: &'a Arc<tokio::sync::Semaphore>,
 }
 
 /// A graph project name from any text: only letters, digits, dots and dashes, and not
@@ -658,6 +660,11 @@ impl Indexer {
         let takeover::Taken { graph, lent } = taken;
         let build_files = self.list_key(tree).await;
         let uses = self.uses(tree).await;
+        let turns = one_library::turns();
+        // A later build finds these libraries done.
+        if build_in.is_some() && self.recorded(tree).is_none() {
+            self.start_standard(tree, &turns).await;
+        }
         let (mut libraries, problems) = self.libraries(tree, build_in).await;
         let made_from = MadeFrom::of(tree, &libraries, uses);
         let (managed, names) = (managed(&libraries), unlisted(&libraries));
@@ -667,7 +674,7 @@ impl Indexer {
         let old = old.map(|c| c.libraries).unwrap_or_default();
         let before: BTreeSet<String> = old.iter().filter_map(|e| e.project.clone()).collect();
         let known = Known::with(lent.iter().flatten().filter_map(|entry| entry.project.clone()).collect());
-        let asks = Asks { wanted, fetched: &fetched, before: &before, known };
+        let asks = Asks { wanted, fetched: &fetched, before: &before, known, turns: &turns };
         let Indexed { entries, hits, here } = self.index_libraries(tree, libraries, asks).await?;
         let asked = asked::outcomes(wanted.names, &hits, &fetched, &entries, &here, registry);
         let mut entries = lent.into_iter().fold(entries, takeover::completed);
@@ -728,7 +735,7 @@ impl Indexer {
             }
         }
         let mut entries: Vec<Entry> = libraries.iter().map(entry_of).collect();
-        for (at, indexed) in self.index_each(tree, jobs, asks.known, |_, _| Ok(())).await? {
+        for (at, indexed) in self.index_each(tree, jobs, asks.known, asks.turns, |_, _| Ok(())).await? {
             if let Some(entry) = entries.get_mut(at) {
                 related::note_result(entry, &indexed);
             }

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use super::known::Known;
 use super::lookup::{Scope, scopes};
+use super::one_library::{self, Job};
 use super::provider::Library;
 use super::related::{Related, is_of, running};
 use super::types_in::{has_type, words};
@@ -177,8 +178,10 @@ impl Indexer {
     /// The project of each library, with what became of it.
     async fn index_and_keep(self: &Arc<Self>, tree: &Path, file: &Path, libraries: Vec<Library>) -> anyhow::Result<Vec<(String, anyhow::Result<String>)>> {
         let projects: Vec<String> = libraries.iter().map(Library::project).collect();
-        let jobs = libraries.into_iter().enumerate().map(|(at, library)| super::one_library::Job { at, library, again: false }).collect();
-        let results = self.index_each(tree, jobs, Known::default(), |library, indexed| Related::change(file, |related| related.keep(library, indexed)).map(drop)).await?;
+        let jobs = libraries.into_iter().enumerate().map(|(at, library)| Job { at, library, again: false }).collect();
+        let results = self
+            .index_each(tree, jobs, Known::default(), &one_library::turns(), |library, indexed| Related::change(file, |related| related.keep(library, indexed)).map(drop))
+            .await?;
         Ok(results.into_iter().filter_map(|(at, indexed)| Some((projects.get(at)?.clone(), indexed))).collect())
     }
 }

@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Indexer;
 use super::known::Known;
+use super::one_library::Turn;
 use super::provider::Library;
 
 const MOST_DOWNLOAD: u64 = 1_000_000_000;
@@ -406,7 +407,7 @@ impl Indexer {
             let _ = std::fs::remove_dir_all(&target);
             bail!("{}", super::memory::too_many_files(&place, files, limit, &folders));
         }
-        let project = self.index_folder(&target, Some(name)).await?;
+        let project = self.index_folder(&target, Some(name), &mut Turn::free()).await?;
         let done = Done {
             place: source.place.clone(),
             id: remote.id.clone(),

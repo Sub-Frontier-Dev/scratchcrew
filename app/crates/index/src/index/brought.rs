@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::known::Known;
-use super::one_library::Job;
+use super::one_library::{self, Job};
 use super::provider::{self, Library, Program};
 use super::related::{Related, in_turn, is_of, library_of, note_result};
 use super::{AT_ONCE, Catalog, Entry, Indexer, entry_of, short};
@@ -180,7 +180,7 @@ impl Indexer {
         let is_open = |at: &usize| listed.entries.get(*at).is_some_and(|entry| entry.note.is_none());
         let jobs = new.into_iter().filter(is_open).filter_map(|at| Some(Job { at, library: listed.library(at)?.clone(), again: false })).collect();
         let keep = |library: &Library, indexed: &Result<String>| Related::change(file, |related| related.keep(library, indexed)).map(drop);
-        for (at, indexed) in self.index_each(tree, jobs, Known::default(), keep).await? {
+        for (at, indexed) in self.index_each(tree, jobs, Known::default(), &one_library::turns(), keep).await? {
             if let Some(entry) = listed.entries.get_mut(at) {
                 note_result(entry, &indexed);
             }

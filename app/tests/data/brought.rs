@@ -8,11 +8,14 @@ use scratchcrew_testing::Folder;
 use serde_json::{Value, json};
 
 /// It prints the file `list` or `related` beside it. For each owner in its call it prints the file `used-NAME`
-/// in place of `related`. It waits with that while there is a file `slow`.
+/// in place of `related`. It waits with that while there is a file `slow`, and with the list of a build while there is
+/// a file `building`.
 const PROVIDER: &str = r#"#!/bin/sh
 here=$(dirname "$0")/../answers
 case "$1" in
-list) cat "$here/list" ;;
+list)
+  while [ -n "$SCRATCHCREW_BUILD_IN" ] && [ -e "$here/building" ]; do sleep 0.05; done
+  cat "$here/list" ;;
 related)
   shift 2
   while [ -e "$here/slow" ]; do sleep 0.05; done

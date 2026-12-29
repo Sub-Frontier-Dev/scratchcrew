@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use data::{Bed, texts};
+use scratchcrew_base::flock::{self, Held};
 use scratchcrew_index::index::Indexer;
 use serde_json::{Value, json};
 
@@ -196,4 +197,37 @@ async fn a_library_that_fails_is_tried_once() {
     let said = bed.lookup(&bed.indexer, "Deep").await;
     assert!(!said.contains("lib-x-odd-1"), "{said}");
     assert_eq!(builds(&bed), before, "no lookup builds the graph of the repository again");
+}
+
+/// Another process can index the same library, and a large one waits for its slot.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_library_that_only_waits_leaves_its_place_to_the_next_one() {
+    let bed = Bed::new();
+    let names = ["a", "b", "c", "d", "e"];
+    bed.answer("list", &names.map(|name| bed.library(name, "fn run()", json!({"direct": true}))));
+    let at = |name: &str, end: &str| bed.home.join("cache/lib").join(format!("lib-x-{name}-1.{end}"));
+    std::fs::create_dir_all(bed.home.join("cache/lib")).unwrap();
+    let held: Vec<_> = ["a", "b", "c", "d"].map(|name| Held::try_take(flock::open(&at(name, "lock")).unwrap()).unwrap().unwrap()).into();
+    let (indexer, repo) = (bed.indexer.clone(), bed.repo.0.clone());
+    let build = tokio::spawn(async move { indexer.build(&repo, &[], None).await.unwrap() });
+    bed.until(|| at("e", "done").exists()).await;
+    assert!(!build.is_finished() && !at("a", "done").exists());
+    drop(held);
+    assert_eq!(build.await.unwrap().libraries.iter().filter(|entry| entry.project.is_some()).count(), names.len());
+}
+
+/// The build tool can need minutes for its downloads.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_standard_library_is_indexed_while_the_build_tool_runs() {
+    let bed = Bed::new();
+    bed.answer("list", &[bed.library("std", "fn print()", json!({"standard": true})), bed.library("web", "fn serve()", json!({"direct": true}))]);
+    let building = bed.home.file("answers/building", "");
+    let done = |name: &str| bed.home.join("cache/lib").join(format!("lib-x-{name}-1.done")).exists();
+    let (indexer, repo) = (bed.indexer.clone(), bed.repo.0.clone());
+    let build = tokio::spawn(async move { indexer.build(&repo, &[], Some(&repo)).await.unwrap() });
+    bed.until(|| done("std")).await;
+    assert!(!build.is_finished() && !done("web"), "only the list of the build names the libraries");
+    std::fs::remove_file(building).unwrap();
+    let projects: Vec<_> = build.await.unwrap().libraries.into_iter().filter_map(|entry| entry.project).collect();
+    assert_eq!(projects, ["lib-x-std-1", "lib-x-web-1"]);
 }

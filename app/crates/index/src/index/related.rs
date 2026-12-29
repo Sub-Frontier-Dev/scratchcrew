@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::brought::NoSources;
 use super::known::Known;
+use super::one_library::Turn;
 use super::provider::{self, Library};
 use super::{Catalog, Entry, Indexer, entry_of, git_home, hash, read_json, short, write_json};
 use scratchcrew_base::flock::Held;
@@ -314,7 +315,7 @@ impl Indexer {
         })?;
         let reach = self.reach_for(tree).await?;
         for library in found.iter().filter(|library| entry_of(library).note.is_none()) {
-            let indexed = self.index_library(tree, library, &known, false, &reach).await;
+            let indexed = self.index_library(tree, library, &known, false, &reach, &mut Turn::free()).await;
             Related::change(&file, |related| related.keep(library, &indexed))?;
         }
         let related = Related::change(&file, |related| related.complete = true)?;

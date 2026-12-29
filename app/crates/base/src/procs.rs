@@ -1,12 +1,16 @@
 //! The processes of this computer, from `/proc`: parents, children, process groups, command lines,
 //! ages, resident memory and signals, and the memory of the computer. This module owns the reading
 //! of `/proc`, and the rule whether a process that scratchcrew started still runs (`life`). It also
-//! owns the start of a program that scratchcrew has just written (`spawn_written`) and the path of
-//! scratchcrew itself (`own_program`), which each part uses that starts scratchcrew again.
+//! owns the start of a program that scratchcrew has just written (`spawn_written`), the wait for a
+//! child with a time limit (`wait_within`) and the path of scratchcrew itself (`own_program`), which
+//! each part uses that starts scratchcrew again.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
 
 pub fn own_program() -> std::io::Result<PathBuf> {
     std::env::current_exe().map(after_update)
@@ -215,9 +219,37 @@ pub fn spawn_written(command: &mut Command) -> std::io::Result<std::process::Chi
     }
 }
 
+/// Wait for a child, but not longer than `limit`. After that it is killed and reaped, and the wait fails.
+pub fn wait_within(child: &mut std::process::Child, name: &str, limit: Duration) -> Result<ExitStatus> {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().with_context(|| format!("cannot wait for {name}"))? {
+            return Ok(status);
+        }
+        if start.elapsed() > limit {
+            #[expect(clippy::let_underscore_must_use, reason = "the program can have ended between the two calls")]
+            let _ = child.kill();
+            child.wait().with_context(|| format!("cannot wait for {name}"))?;
+            bail!("{name} took longer than {limit:?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_child_that_passes_its_time_limit_is_stopped() {
+        let mut slow = Command::new("sleep").arg("30").spawn().unwrap();
+        let begin = Instant::now();
+        let error = wait_within(&mut slow, "the nap", Duration::from_millis(100)).unwrap_err();
+        assert!(error.to_string().contains("the nap took longer than"), "{error}");
+        assert!(begin.elapsed() < Duration::from_secs(10) && slow.try_wait().unwrap().is_some(), "it is stopped and reaped");
+        let mut quick = Command::new("false").spawn().unwrap();
+        assert_eq!(wait_within(&mut quick, "false", Duration::from_secs(20)).unwrap().code(), Some(1));
+    }
     use scratchcrew_testing::Folder;
     use std::os::unix::process::CommandExt;
 

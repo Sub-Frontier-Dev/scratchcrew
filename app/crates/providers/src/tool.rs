@@ -1,11 +1,12 @@
 //! The programs that a provider starts: compilers, build tools and decompilers.
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Output, Stdio};
-use std::time::{Duration, Instant};
+use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use scratchcrew_base::child_text::plain;
+use scratchcrew_base::procs::wait_within;
 use scratchcrew_index::index::source::servers_only;
 
 /// A build can download many archives. The index gives a provider a little longer.
@@ -39,23 +40,6 @@ pub(crate) fn run_within(command: &mut Command, limit: Duration) -> Result<Outpu
     let (out, errors) = (reader(child.stdout.take()), reader(child.stderr.take()));
     let status = wait_within(&mut child, &name, limit)?;
     Ok(Output { status, stdout: out.join().unwrap_or_default(), stderr: errors.join().unwrap_or_default() })
-}
-
-/// Wait for a child, but not longer than `limit`. After that it is killed and reaped, and the wait fails.
-pub(super) fn wait_within(child: &mut Child, name: &str, limit: Duration) -> Result<ExitStatus> {
-    let start = Instant::now();
-    loop {
-        if let Some(status) = child.try_wait().with_context(|| format!("cannot wait for {name}"))? {
-            return Ok(status);
-        }
-        if start.elapsed() > limit {
-            #[expect(clippy::let_underscore_must_use, reason = "the program can have ended between the two calls")]
-            let _ = child.kill();
-            child.wait().with_context(|| format!("cannot wait for {name}"))?;
-            bail!("{name} took longer than {limit:?}");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 /// Both streams must be read while the program runs, else it stops at a full pipe.
@@ -113,6 +97,8 @@ pub(crate) fn words(line: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::ExitStatus;
+
     use super::*;
 
     #[test]

@@ -150,13 +150,13 @@ fn declaration(lines: &[&str]) -> Vec<String> {
             let plain = without_parameters(rest);
             match plain.split_once(" = ") {
                 Some((name, other)) => vec![format!("{name} = {other}")],
-                // The types that a module needs follow a colon.
-                None => vec![format!("{word} {}", plain.split(" : ").next().unwrap_or(&plain))],
+                None => vec![format!("{word} {}", without_needs(&plain))],
             }
         }
         "alias" => match rest.split_once(' ') {
             Some((new, old)) if new.starts_with("self.") => method("def", &format!("{new}: alias of {}", old.trim()), &[]),
-            _ => vec![(*first).into()],
+            Some((new, old)) => vec![format!("alias {} {}", unquoted(new), unquoted(old.trim()))],
+            None => vec![(*first).into()],
         },
         "include" | "extend" | "prepend" if !rest.rsplit("::").next().unwrap_or(rest).starts_with('_') => vec![format!("{word} {}", without_parameters(rest))],
         "attr_reader" | "attr_writer" | "attr_accessor" if !rest.starts_with("self.") => match rest.split_once(':') {
@@ -170,14 +170,25 @@ fn declaration(lines: &[&str]) -> Vec<String> {
     }
 }
 
+/// The name of a module without the types that it needs. They follow a colon, and `::` is part of a name.
+fn without_needs(name: &str) -> &str {
+    let is_alone = |at: &usize| !name.get(..*at).is_some_and(|before| before.ends_with(':')) && !name.get(at + 1..).is_some_and(|after| after.starts_with(':'));
+    let end = name.match_indices(':').map(|(at, _)| at).find(is_alone).unwrap_or(name.len());
+    name.get(..end).unwrap_or(name).trim_end()
+}
+
+/// A name without the backquotes that can stand around it, as for a word of RBS. Alone, one is the name of a method.
+fn unquoted(name: &str) -> String {
+    if name.matches('`').count() == 2 { name.replace('`', "") } else { name.into() }
+}
+
 /// A method with its types as a comment. `rest` is its name, a colon and its first type.
 fn method(word: &str, rest: &str, more: &[&str]) -> Vec<String> {
     // The name ends at a colon with a space or a line end after it: `self?.exist?: (path) -> bool`.
     let (name, kind) = rest.split_once(": ").or_else(|| rest.strip_suffix(':').map(|name| (name, ""))).unwrap_or((rest, ""));
     // `self?.` stands for a method of the module and of each object that includes it.
     let name = name.trim().replacen("self?.", "self.", 1);
-    // Backquotes stand around a name that is a word of RBS. Alone, one is the name of a method.
-    let name = if name.matches('`').count() == 2 { name.replace('`', "") } else { name };
+    let name = unquoted(&name);
     let types = std::iter::once(kind.trim()).chain(more.iter().copied()).filter(|line| !line.is_empty());
     let mut lines = vec![format!("{word} {name}(*)")];
     lines.extend(types.map(|line| format!("  # {line}")));
@@ -212,6 +223,9 @@ class Array[unchecked out Elem] < Object
   def self?.`: (String) -> String
   alias map collect
   alias self.create self.open
+  alias modulo `%`
+  alias `slice` `[]`
+  alias ` map
   attr_reader size (@n): Integer
   attr_accessor self.shared: bool
 
@@ -226,6 +240,10 @@ class Array[unchecked out Elem] < Object
   @hidden: String
 end
 module Comparable : _WithSpaceship
+end
+module Enumerable[unchecked out Elem]: _Each[Elem]
+end
+module Net::HTTP::Parts:Net::HTTP
 end
 class Thread::Queue[E = untyped] < Object
 end
@@ -265,6 +283,9 @@ class Array < Object
   def self.create(*)
     # alias of self.open
   end
+  alias modulo %
+  alias slice []
+  alias ` map
   attr_reader :size # Integer
   # attr_accessor self.shared: bool
 
@@ -281,6 +302,10 @@ class Array < Object
   # @hidden: String
 end
 module Comparable
+end
+module Enumerable
+end
+module Net::HTTP::Parts
 end
 class Thread::Queue < Object
 end

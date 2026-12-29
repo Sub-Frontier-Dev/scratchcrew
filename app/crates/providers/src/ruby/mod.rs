@@ -418,7 +418,7 @@ struct PublicSignatures {
 }
 
 /// The version of the gem `rbs` that the Ruby project ships with each series of the language.
-const SHIPPED_SIGNATURES: [(&str, &str); 7] = [("3.0", "1.4.0"), ("3.1", "2.7.0"), ("3.2", "2.8.2"), ("3.3", "3.4.0"), ("3.4", "3.8.0"), ("4.0", "4.0.3"), ("4.1", "4.4.0")];
+const SHIPPED_SIGNATURES: [(&str, &str); 7] = [("3.0", "1.4.0"), ("3.1", "2.7.0"), ("3.2", "2.8.2"), ("3.3", "3.4.0"), ("3.4", "3.8.0"), ("4.0", "3.10.0"), ("4.1", "4.4.0")];
 
 /// The entry for the series of this Ruby. For a newer Ruby than the table knows, it is the last one, as a new
 /// series keeps nearly all classes and methods of the one before.

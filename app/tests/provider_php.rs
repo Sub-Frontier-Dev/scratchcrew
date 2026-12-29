@@ -612,13 +612,19 @@ fn a_package_without_a_lock_file_comes_from_each_form_of_a_composer_server() {
     let both = |private: &Private| json!({"packages": {"corp/secret": {"1.2.0": private.release("1.2.0"), "1.3.0": private.release("1.3.0")}}});
     let set = |private: &Private, files: &[(&str, Value)]| files.iter().for_each(|(path, text)| private.server.answer(path, 200, text.to_string()));
     type Form = fn(&Value) -> Vec<(&'static str, Value)>;
-    let forms: [(&str, Form); 5] = [
+    let forms: [(&str, Form); 6] = [
         ("a file for each package", |all| vec![("/packages.json", json!({"packages": [], "metadata-url": "/p2/%package%.json"})), ("/p2/corp/secret.json", all.clone())]),
         ("only named packages", |all| {
             vec![("/packages.json", json!({"metadata-url": "/p2/%package%.json", "available-packages": ["Corp/Secret"]})), ("/p2/corp/secret.json", all.clone())]
         }),
         ("all packages in one file", |all| vec![("/packages.json", all.clone())]),
         ("other files with all packages", |all| vec![("/packages.json", json!({"includes": {"include/all.json": {"sha1": "x"}}})), ("/include/all.json", all.clone())]),
+        ("a file with a checksum for each package, in the first file", |all| {
+            vec![
+                ("/packages.json", json!({"packages": [], "providers-url": "/p/%package%$%hash%.json", "providers": {"corp/secret": {"sha256": "bb"}}})),
+                ("/p/corp/secret$bb.json", all.clone()),
+            ]
+        }),
         ("a file with a checksum for each package", |all| {
             vec![
                 ("/packages.json", json!({"providers-url": "/p/%package%$%hash%.json", "provider-includes": {"p/list$%hash%.json": {"sha256": "aa"}}})),

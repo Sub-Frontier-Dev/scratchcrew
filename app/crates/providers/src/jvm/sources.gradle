@@ -63,7 +63,8 @@ allprojects { project ->
                         }
                     }
                     result.root.dependencies.each {
-                        if (it instanceof ResolvedDependencyResult && it.selected.id instanceof ModuleComponentIdentifier) direct.add(it.selected.id)
+                        // A plugin can add a constraint for each library of another configuration.
+                        if (it instanceof ResolvedDependencyResult && !it.constraint && it.selected.id instanceof ModuleComponentIdentifier) direct.add(it.selected.id)
                     }
                     conf.incoming.artifactView { it.lenient(true) }.artifacts.each {
                         def id = it.id.componentIdentifier

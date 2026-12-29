@@ -224,7 +224,7 @@ impl Seen {
         // The build uses its own version, although nobody downloaded or installed it yet.
         let fetched = self.fetched()?;
         let absent: Vec<&str> = fetched.iter().filter(|library| library.is_package || !library.source.is_dir()).map(|library| library.name.as_str()).collect();
-        let (calls, named) = match self.is_incomplete() {
+        let (calls, named) = match self.is_incomplete() || self.is_silent() {
             true => (cmake::declared(&self.project.cmake_texts()?.cmake), packages::named(&self.project)?),
             false => Default::default(),
         };
@@ -260,6 +260,11 @@ impl Seen {
         self.facts.is_none() || self.failed()
     }
 
+    /// True if the last build had no library, and the project changed since then.
+    fn is_silent(&self) -> bool {
+        self.facts.as_ref().is_some_and(build::Facts::is_silent)
+    }
+
     /// Why the list can lack libraries that the build downloads.
     fn unknown(&self) -> Result<Option<Library>> {
         let entry = Library { ecosystem: ECOSYSTEM.into(), name: "dependencies".into(), version: "unresolved".into(), direct: true, ..Default::default() };
@@ -268,7 +273,8 @@ impl Seen {
         // A build that failed because of a patch works again after a change of it.
         let named = inputs::Inputs::named_by(&tree, &folders, &calls.join(" ")).paths;
         let entry = Library { inputs: named.into_iter().collect(), ..entry };
-        Ok(match (&self.failure, &self.facts) {
+        let is_silent = self.is_silent();
+        Ok(match (&self.failure, self.facts.as_ref().filter(|_| !is_silent)) {
             (Some(why), None) => Some(Library { missing: Some(why.clone()), ..entry }),
             (_, Some(Facts { gap: Some((why, download)), .. })) => Some(Library { missing: Some(why.clone()), download: download.clone(), ..entry }),
             (None, None)
@@ -276,10 +282,12 @@ impl Seen {
                     || external::has_downloads(&cmake)
                     || build::is_of_xmake(&self.project) && self.project.can_need_of_xmake()?
                     || packages::has_manager(&self.project) && conan::locked(&self.project)?.is_empty()
+                    || is_silent && wraps::of_meson(&self.project.wraps, &self.project.tree)?.iter().any(|wrap| !wrap.source.is_dir())
                     || self.system()?.is_unnamed =>
             {
+                let state = if is_silent { "the build files changed since the last build" } else { "the project is not configured" };
                 let download = Some("run once in the repository: scratchcrew index --build".to_string());
-                Some(Library { missing: Some("the project is not configured, so the libraries that its build downloads are not known".into()), download, ..entry })
+                Some(Library { missing: Some(format!("{state}, so the libraries that its build downloads are not known")), download, ..entry })
             }
             (Some(_), Some(_)) | (None, _) => None,
         })

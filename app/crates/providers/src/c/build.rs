@@ -61,6 +61,9 @@ pub(super) struct Facts {
     /// Why libraries can be missing, and what the user can run for them. The next build tries again.
     #[serde(default)]
     pub(super) gap: Option<(String, Option<String>)>,
+    /// The build files or the patches are others now.
+    #[serde(skip)]
+    is_old: bool,
 }
 
 impl Facts {
@@ -113,7 +116,13 @@ impl Facts {
 
     /// The project changed since the build. Its libraries stay, as they are mostly still those of the project.
     fn become_stale(&mut self) {
+        self.is_old = true;
         self.fetched.iter_mut().for_each(|library| library.is_stale = true);
+    }
+
+    /// True if no library can say that the project changed since the build.
+    pub(super) fn is_silent(&self) -> bool {
+        self.is_old && self.fetched.is_empty()
     }
 
     fn has_no_stale(&self) -> bool {

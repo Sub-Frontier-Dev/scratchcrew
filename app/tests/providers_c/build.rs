@@ -185,6 +185,37 @@ fn meson_unpacks_its_wraps_outside_the_project() {
     assert!(!lines.iter().any(|l| l["name"] == "shop/extra"), "the build took the library from the system");
 }
 
+/// No library of the last build is there that could have the hint.
+#[test]
+fn a_first_library_that_comes_after_a_build_is_not_known_until_the_next_one() {
+    let with = |build_files: &str, wrap: bool| {
+        let bed = Bed::new();
+        bed.cmake();
+        bed.root.program("bin/meson", "#!/bin/sh\necho '[]' > \"$2/compile_commands.json\"\n");
+        for tree in ["project", "other"] {
+            bed.root.file(&format!("{tree}/src/main.cpp"), "#include <zlib.h>\n");
+            bed.root.file(&format!("{tree}/{build_files}"), "project(shop)\n");
+        }
+        assert_eq!(names(&bed.build()), [GCC, ZLIB]);
+        for tree in ["project", "other"] {
+            bed.root.file(&format!("{tree}/{build_files}"), "project(shop)\n# text\n");
+            assert_eq!(names(&bed.of_tree(tree, false)), [GCC, ZLIB], "nothing in {build_files} can be a download");
+            match wrap {
+                true => bed.root.file(&format!("{tree}/subprojects/zlib.wrap"), "[wrap-file]\ndirectory = zlib-9\nsource_url = https://example.org/zlib-9.zip\n"),
+                false => bed.root.file(&format!("{tree}/{build_files}"), "project(shop)\nFetchContent_Declare(zlib URL https://example.org/zlib-9.zip)\n"),
+            };
+            let lines = bed.of_tree(tree, false);
+            let entry = one(&lines, "dependencies");
+            assert!(entry["missing"].as_str().unwrap().contains("changed since the last build") && entry["download"].as_str().unwrap().contains("index --build"), "{lines:?}");
+            assert!(wrap || !names(&lines).contains(&ZLIB.to_string()), "the build has its own one now: {lines:?}");
+        }
+        bed
+    };
+    let bed = with("CMakeLists.txt", false);
+    assert!(!bed.build().iter().any(|line| line["name"] == "dependencies"));
+    with("meson.build", true);
+}
+
 /// The work trees of a repository share the state folder, and the index copies the sources after the
 /// call ended.
 #[test]

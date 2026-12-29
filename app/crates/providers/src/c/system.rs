@@ -341,7 +341,9 @@ impl System {
         let is_of = |file: &&PathBuf, name: &str| file.extension().is_some_and(|end| end == "pc") && file.file_stem().is_some_and(|stem| stem.to_string_lossy() == name);
         let mut parts: Vec<&Package> = self.packages.iter().filter(|part| package.files.iter().any(|file| is_of(&file, &part.name))).collect();
         parts.sort_by_key(|part| (plain(&part.name) != plain(&package.base), part.name.len(), part.name.clone()));
-        let main = parts.first().filter(|part| parts.len() == 1 || plain(&part.name) == plain(&package.base));
+        // Another project can stand in for a library, such as `zlib-ng` for `zlib`. The version is that of the package,
+        // so its name counts if the file for pkg-config has another version.
+        let main = parts.first().filter(|part| plain(&part.name) == plain(&package.base) || parts.len() == 1 && part.version == package.version);
         let name = main.map_or(&package.base, |part| &part.name);
         // The file for pkg-config can have an old version that nobody changed, or the one of the interface.
         let version = &package.version;
@@ -650,14 +652,23 @@ mod tests {
             ("python3-dev", "python3", "3.13.5-1", &["inc/python3.13/Python.h", "lib/pkgconfig/python3.pc"]),
             ("python3-greenlet", "greenlet", "3.1-1", &["inc/python3.13/greenlet/greenlet.h"]),
             ("libc6-dev", "glibc", "2.41-1", &["inc/stdio.h", "inc/net/route.h"]),
+            ("zlib-ng-compat-devel", "zlib-ng", "2.3.3-2", &["inc/zlib.h", "lib/pkgconfig/zlib.pc"]),
+            ("sdl2-compat-devel", "sdl2-compat", "2.32.1-1", &["inc/SDL2/SDL.h", "lib/pkgconfig/sdl2.pc"]),
         ];
         let root = files(&headers.iter().flat_map(|(_, _, _, paths)| paths.iter().copied()).collect::<Vec<_>>());
         installed(&root, &headers);
         // A header without an ending, and a file that is none.
         root.file("inc/shop/Dense", "#include \"Core\"\n");
         root.file("inc/shop/README", "text\n");
-        let list = [("bzip2", "1.0.6", "inc", ""), ("mpc", "1.3.1", "inc", "mpc"), ("python3", "3.13", "inc/python3.13", ""), ("shop", "9", "inc", "")];
-        let wanted = ["bzlib.h", "boost/version.hpp", "mpc.h", "mpc/mpcdec.h", "Python.h", "python3.13/greenlet/greenlet.h", "net/route.h", "shop/Dense"];
+        let list = [
+            ("bzip2", "1.0.6", "inc", ""),
+            ("mpc", "1.3.1", "inc", "mpc"),
+            ("python3", "3.13", "inc/python3.13", ""),
+            ("shop", "9", "inc", ""),
+            ("zlib", "1.3.1.zlib-ng", "inc", ""),
+            ("sdl2", "2.32.1", "inc/SDL2", ""),
+        ];
+        let wanted = ["zlib.h", "SDL2/SDL.h", "bzlib.h", "boost/version.hpp", "mpc.h", "mpc/mpcdec.h", "Python.h", "python3.13/greenlet/greenlet.h", "net/route.h", "shop/Dense"];
         let expected = [
             "boost 1.83.0-signatures inc/boost[] libboost1.83-dev",
             "bzip2 1.0.8-signatures inc[bzlib.h] bzlib.h libbz2-dev",
@@ -665,7 +676,9 @@ mod tests {
             "libmpc 0.1-signatures inc/mpc[] libmpcdec-dev",
             "mpc 1.3.1-signatures inc[mpc.h] libmpc-dev mpc.h mpclib3",
             "python3 3.13.5-signatures inc/python3.13[Python.h] Python.h python3-dev",
+            "sdl2 2.32.1-signatures inc/SDL2[] SDL2 sdl2-compat sdl2-compat-devel",
             "shop 9-signatures inc/shop[]",
+            "zlib-ng 2.3.3-signatures inc[zlib.h] zlib zlib-ng-compat-devel zlib.h",
         ];
         assert_eq!(used(&root, &list, &wanted, Some(&["inc/python3.13"])), expected, "the C library stays out");
         let base = root.0.canonicalize().unwrap();

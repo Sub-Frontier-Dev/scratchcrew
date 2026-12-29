@@ -857,7 +857,7 @@ fn last_commit(home: &Path) -> Option<u64> {
 fn missing_note(library: &Library, web_closed: bool) -> Option<String> {
     let why = library.missing.as_ref()?;
     match (&library.download, web_closed) {
-        (Some(download), false) => Some(format!("{why}, {download}")),
+        (Some(download), false) => Some(format!("{}, {download}", why.trim_end_matches('.'))),
         _ => Some(why.clone()),
     }
 }

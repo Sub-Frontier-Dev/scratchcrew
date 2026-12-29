@@ -327,6 +327,7 @@ fn a_note_names_the_download_only_while_the_way_to_the_web_is_open() {
     };
     let cases = [
         (library(Some("not downloaded"), Some("run: <fetch command>")), false, Some("not downloaded, run: <fetch command>")),
+        (library(Some("Could not find com.acme:c:1.0."), Some("run: <fetch command>")), false, Some("Could not find com.acme:c:1.0, run: <fetch command>")),
         (library(Some("not downloaded"), Some("run: <fetch command>")), true, Some("not downloaded")),
         (library(Some("no .venv in the repository"), None), true, Some("no .venv in the repository")),
         (library(None, Some("run: <fetch command>")), false, None),

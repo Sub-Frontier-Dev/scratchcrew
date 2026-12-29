@@ -559,7 +559,8 @@ fn a_server_that_refuses_one_library_still_gives_the_others_with_one_more_call()
         json!({"groupId": "own", "artifactId": "app", "version": "1", "type": "jar", "scope": "", "classifier": "", "optional": "false", "children": [node("one"), node("two")]});
     let program = format!(
         "case \"$*\" in\n\
-        *list-repositories*) echo ' * corp (https://corp.example/m2?a&b, default, releases)'; echo ' * another (https://another.example/m2, default, releases)';;\n\
+        *list-repositories*) [ -f \"$HOME/mirrored\" ] && echo ' * own (https://own.example, default, releases) mirrored by mirror (https://corp.example/m2?a&b, default, releases)'; \
+          echo ' * corp (https://corp.example/m2?a&b, default, releases)'; echo ' * another (https://another.example/m2, default, releases)';;\n\
         *:tree*) case x in *) [ -f \"$HOME/refuses\" ] && case \"$*\" in '-o '*) ;; *) echo '[ERROR] X: Could not transfer artifact io.demo:two:pom:1.0 from/to corp (https://corp.example/m2): HTTP Status: 401'; exit 1;; esac;\n\
           for word; do case \"$word\" in -DoutputFile=*) echo '{of_tree}' > \"${{word#*=}}\";; esac; done;; esac;;\n\
         *:resolve*' -f '*) cat \"$(dirname \"${{@: -1}}\")\"/*.xml > \"$HOME/poms\"; touch \"$HOME/.m2/repository/io/demo/one/1.0/one-1.0.jar\";; esac\n"
@@ -570,6 +571,7 @@ fn a_server_that_refuses_one_library_still_gives_the_others_with_one_more_call()
         ("nothing is cached", "corp", ".mvn/wrapper/x", false, true, 9),
         ("the server of the library refused nothing", "another", "x", false, true, 8),
         ("no server is known", "gone", "x", false, true, 8),
+        ("a mirror stands in for the server", "mirror", "x", false, true, 8),
         ("the project has options of its own", "corp", ".mvn/maven.config", false, true, 8),
         ("the library is cached", "corp", "x", true, true, 8),
         ("no server refuses", "corp", "x", true, false, 4),
@@ -585,8 +587,8 @@ fn a_server_that_refuses_one_library_still_gives_the_others_with_one_more_call()
         for (file, is_there) in [("one/1.0/one-1.0.jar", is_cached), ("two/1.0/two-1.0.pom", !refuses), ("two/1.0/two-1.0.jar", !refuses)] {
             is_there.then(|| bed.home.file(&format!("{store}/{file}"), "x"));
         }
-        if refuses {
-            bed.home.file("refuses", "");
+        for (file, is_there) in [("refuses", refuses), ("mirrored", giver == "mirror")] {
+            is_there.then(|| bed.home.file(file, ""));
         }
         bed.home.program("tool", &format!("#!/bin/bash\necho \"$*\" >> {}/runs\n{program}", bed.home.0.display()));
         let output = bed.command(&tree, &["list"]).env("SCRATCHCREW_MVN", bed.home.join("tool")).env("SCRATCHCREW_BUILD_IN", &tree.0).output().unwrap();

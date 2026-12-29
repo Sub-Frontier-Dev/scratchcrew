@@ -319,7 +319,7 @@ If a server of a Java build gives no answer or refuses a file, the libraries of 
 - If a server gives Maven no answer, Maven leaves out each server of the same host, also one with another port.
 - If a server gives Gradle a server error for one library, such as the status 500, Gradle does not ask this server again in the same build. The other libraries of this server then come without code, unless the cache of Gradle has them.
 - The build runs again without a server that failed. The build tool then asks the other servers of the build files for the libraries of that server, so these servers can learn their names.
-- If a server refuses Maven one library, one more call gets the other libraries of that server. If the folder `.mvn` of the project has options for Maven, there is no such call, because Maven does not read them for it. These libraries then come without code, unless the local repository has them.
+- If a server refuses Maven one library, one more call gets the other libraries of that server. There is no such call if the folder `.mvn` of the project has options for Maven, because Maven does not read them for it. There is also none if your Maven settings name a mirror for a server of the build, because the call could then reach another mirror, and none for a library with a `SNAPSHOT` version. These libraries then come without code, unless the local repository has them.
 
 While the [way to the web is closed](web-tools.md#when-the-web-does-not-answer), a provider gets the variable `SCRATCHCREW_WEB_CLOSED`. Its value is the JSON of the cause, with the list `reached` of the sites that answered before. The built-in providers then ask no registry, except a site of that list, and fail at once. A provider of your own can do the same.
 

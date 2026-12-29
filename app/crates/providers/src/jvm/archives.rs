@@ -44,7 +44,9 @@ impl Archives {
     ) -> Result<()> {
         let of = |(at, pom): &(Coordinate, PathBuf)| Some((at.clone(), repositories.giver(pom).filter(|(_, address)| silent.has_refused(address))?));
         let wanted: Vec<(Coordinate, (&str, &str))> = lost.iter().filter_map(of).collect();
-        if wanted.is_empty() || has_own_options(project) {
+        // The settings of the user choose a mirror by the names in the project, which the pom file does not have. Maven
+        // could then ask another mirror.
+        if wanted.is_empty() || repositories.are_mirrored() || has_own_options(project) {
             return Ok(());
         }
         let servers: BTreeSet<String> = wanted.iter().filter_map(|(_, (_, address))| server_of(address)).collect();

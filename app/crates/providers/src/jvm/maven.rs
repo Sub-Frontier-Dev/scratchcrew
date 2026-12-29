@@ -15,6 +15,8 @@ use crate::registry::Address;
 use crate::{Place, exact, files, origin, registry, set, tool, xml};
 use scratchcrew_index::index::provider::Origin;
 
+/// Stands between a repository and the one that Maven asks in its place.
+const MIRRORED: &str = " mirrored by ";
 const CENTRAL: &str = "https://repo1.maven.org/maven2";
 const GOOGLE: &str = "https://dl.google.com/dl/android/maven2";
 const PLUGINS: &str = "https://plugins.gradle.org/m2";
@@ -29,7 +31,11 @@ pub(crate) fn is_public_repository(url: &str) -> bool {
 
 /// The repositories of a Maven build: the name and the address of each one, after the mirrors of the
 /// settings.
-pub(crate) struct Sources(Vec<(String, String)>);
+pub(crate) struct Sources {
+    named: Vec<(String, String)>,
+    /// True if a mirror stands in for one of them.
+    are_mirrored: bool,
+}
 
 impl Sources {
     /// From the goal `list-repositories` of the dependency plugin, which prints one line for each module and
@@ -37,24 +43,28 @@ impl Sources {
     /// comes after `mirrored by`.
     pub(crate) fn told(text: &str) -> Sources {
         let of = |line: &str| {
-            let asked = line.trim_start().strip_prefix("* ")?.rsplit(" mirrored by ").next()?;
+            let asked = line.trim_start().strip_prefix("* ")?.rsplit(MIRRORED).next()?;
             let (name, rest) = asked.split_once(" (")?;
             Some((name.trim().to_string(), rest.split(',').next()?.trim().to_string()))
         };
-        Sources(text.lines().filter_map(of).collect())
+        Sources { named: text.lines().filter_map(of).collect(), are_mirrored: text.contains(MIRRORED) }
+    }
+
+    pub(super) fn are_mirrored(&self) -> bool {
+        self.are_mirrored
     }
 
     /// Each repository by its name, with its address.
     pub(super) fn named(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.0.iter().map(|(name, address)| (name.as_str(), address.as_str()))
+        self.named.iter().map(|(name, address)| (name.as_str(), address.as_str()))
     }
 
     pub(super) fn addresses(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(|(_, address)| address.as_str())
+        self.named.iter().map(|(_, address)| address.as_str())
     }
 
     pub(crate) fn are_public(&self) -> bool {
-        !self.0.is_empty() && self.0.iter().all(|(_, url)| is_public_repository(url))
+        !self.named.is_empty() && self.named.iter().all(|(_, url)| is_public_repository(url))
     }
 
     /// True if each file of a library in the local repository came from a public repository of this build.
@@ -84,8 +94,8 @@ impl Sources {
 
     fn is_public(&self, key: &str) -> bool {
         let is_hashed = |(name, url): &(String, String)| is_public_repository(url) && key == format!("{name}-{}", exact::hash(url));
-        let mut same = self.0.iter().filter(|(name, _)| name == key).peekable();
-        self.0.iter().any(is_hashed) || (same.peek().is_some() && same.all(|(_, url)| is_public_repository(url)))
+        let mut same = self.named.iter().filter(|(name, _)| name == key).peekable();
+        self.named.iter().any(is_hashed) || (same.peek().is_some() && same.all(|(_, url)| is_public_repository(url)))
     }
 }
 

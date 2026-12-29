@@ -376,6 +376,12 @@ fn a_library_that_maven_did_not_get_is_in_the_list_with_the_reason() {
     let why = found.iter().find(|(name, _)| name == "io.demo.two 1.0").unwrap_or_else(|| panic!("{found:?} {}", String::from_utf8_lossy(&output.stderr))).1.as_str();
     assert_eq!(why, "the build did not get it: Could not find artifact io.demo:two:jar:1.0 in corp (https://host.example)");
     assert!(found.iter().any(|(name, why)| name.starts_with("io.demo.one 1.0") && !why.contains("did not get")), "{found:?}");
+    for (name, runs) in [("SCRATCHCREW_UNUSED", false), ("SCRATCHCREW_BUILD_AT_ONCE", true)] {
+        bed.home.program("tool", "#!/bin/sh\ntouch \"$HOME/ran\"\n");
+        let mut again = bed.command(&tree, &["list"]);
+        again.env("SCRATCHCREW_MVN", bed.home.join("tool")).env("SCRATCHCREW_BUILD_IN", &tree.0).env(name, "1").output().unwrap();
+        assert_eq!(bed.home.join("ran").exists(), runs, "{name}: a list that lacks a library waits, but not for a person who asks");
+    }
 }
 
 /// A server of a company gives no answer without its VPN. The libraries of the other servers must stay.

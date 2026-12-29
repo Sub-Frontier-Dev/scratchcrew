@@ -56,7 +56,9 @@ You or a worker can also edit an installed package of npm, Python or Composer, f
 - A patch file of patch-package names its package.
 - If the installed packages are in your commits, the times of their files say nothing, because Git writes all files of a checkout at once. Each of these packages always has a mark of its content, so each work tree has its own list.
 
-Some projects have versions that only a build tool can tell, such as those of Gradle, Maven, .NET and some projects of Python. A work tree without a build of its own takes the libraries of the last build of the repository. If its build files changed since that build, the list and the answers of a lookup say which libraries can have another version. They also name the version that the project wants, if a build file of .NET or a lock file or a requirements file of Python names exactly one.
+Some projects have versions that only a build tool can tell, such as those of Gradle, Maven, .NET and some projects of Python. A work tree without a build of its own takes the libraries of the last build of the repository. If its build files changed since that build, the list and the answers of a lookup say which libraries can have another version. They also name the version that the project wants, if a build file of .NET or a lock file or a requirements file of Python names exactly one. A line that the build itself writes into a build file, such as a build number, does not count as a change.
+
+scratchcrew looks only at the files of the work tree. A project can include a build from another folder, such as with `includeBuild("../rules")` in Gradle. A change there does not ask for a new list. Run `scratchcrew index --build` after such a change.
 
 If Gradle or Maven does not get a library, the list names the library with the reason, for example that no repository has it. A later build of the index tries again. If the build gets no library at all, for example because no server answers, it counts as failed. Other work trees then keep the libraries of the last build that worked.
 

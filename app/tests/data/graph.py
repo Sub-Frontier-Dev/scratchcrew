@@ -13,17 +13,23 @@ saved = os.path.join(here, "answers", f"{tool}-{asked.get('project', '')}")
 if tool == "index_repository":
     # A test puts the file "by-folder" beside this program to name the project of a folder by that
     # folder, as the real program does, and the file "slow" to make each build take a while. If that file
-    # names projects, only their builds wait, until the file is gone.
+    # names projects, only their builds wait, until the file is gone or does not name them any more.
     folder = os.path.basename(asked.get("repo_path", "").rstrip("/"))
     name = asked.get("name") or ("repo-" + folder if os.path.exists(os.path.join(here, "by-folder")) else "repo")
-    slow = os.path.join(here, "slow")
-    if os.path.exists(slow):
-        import time
-        held = open(slow).read().split()
-        if not held:
-            time.sleep(1.5)
-        for _ in range(400 if name in held else 0):
-            time.sleep(0.05 if os.path.exists(slow) else 0)
+    import time
+
+    def held():
+        try:
+            return open(os.path.join(here, "slow")).read().split()
+        except FileNotFoundError:
+            return None
+
+    if held() == []:
+        time.sleep(1.5)
+    for _ in range(400):
+        if name not in (held() or []):
+            break
+        time.sleep(0.05)
     open(known, "a").write(name + "\t" + asked.get("repo_path", "") + "\n")
     answer = {"project": name}
 elif tool == "list_projects" and asked.get("format") != "json":

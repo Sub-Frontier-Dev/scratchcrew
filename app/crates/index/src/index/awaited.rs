@@ -107,11 +107,7 @@ impl Indexer {
             if self.adds(new, name, gained).await {
                 return Ok(true);
             }
-            let mut holders = self.best(&related, &related.waiting, search, &gained.seen).await;
-            if holders.libraries.is_empty() {
-                let planned = self.best(&related, &related.planned, search, &gained.seen).await;
-                holders = Holders { left: holders.left + planned.left, ..planned };
-            }
+            let holders = self.best(&related, search, &gained.seen).await;
             if !holders.libraries.is_empty() {
                 if self.index_now(catalog, (related.job.indexer(self), related.job.tree.clone()), holders.libraries, name, gained).await? {
                     return Ok(true);
@@ -148,14 +144,14 @@ impl Indexer {
         }
     }
 
-    /// The best ones of these libraries of the job.
-    async fn best(&self, related: &Related, libraries: &[Library], search: &mut Search, seen: &HashSet<String>) -> Holders {
+    /// The best ones of all libraries that the job still indexes.
+    async fn best(&self, related: &Related, search: &mut Search, seen: &HashSet<String>) -> Holders {
         let programs = self.providers.find();
         let provider = |library: &Library| {
             let entry = related.brought.iter().chain(&related.entries).find(|entry| is_of(entry, library))?;
             programs.iter().find(|program| program.name() == entry.provider).cloned()
         };
-        let waiting = libraries.iter().filter(|library| !seen.contains(&library.project()));
+        let waiting = related.waiting.iter().chain(&related.planned).filter(|library| !seen.contains(&library.project()));
         let waiting: Vec<Library> = waiting.map(|library| Library { provider: provider(library), ..library.clone() }).collect();
         let tree = related.job.tree.clone();
         in_thread(search, move |search| search.waiting(waiting, &tree)).await

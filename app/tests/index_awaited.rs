@@ -385,3 +385,32 @@ async fn a_lookup_with_a_hit_does_not_start_a_job_that_failed() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(!bed.home.join("job/called").exists());
 }
+
+/// Libraries that only use the name, or that the search cannot look into, take no place from one that declares it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_library_that_declares_the_name_always_gets_a_place() {
+    let bed = Bed::new();
+    let far = |name: &str| {
+        let file = bed.home.file(&format!("far/{name}/code.x"), "fn other()");
+        json!({"ecosystem": "x", "name": name, "version": "1", "near": "meta", "fetch": json!({"archive": file}).to_string()})
+    };
+    let near = |name: &str, code: &str| bed.library(name, code, json!({"near": "meta"}));
+    bed.answer("list", &[Bed::meta()]);
+    // The job indexes three libraries at the same time, so only the lookup takes the others.
+    let held = ["held-1", "held-2", "held-3"];
+    let [one, two, three] = held.map(|name| near(name, "fn other()"));
+    bed.answer("used-meta", &[one, two, three, near("user", "new Deep()"), near("other-user", "new Deep()"), far("one"), far("two")]);
+    bed.answer("related", &[near("first", "fn other()"), near("deep", "class Deep")]);
+    bed.indexer.build(&bed.repo.0, &[], None).await.unwrap();
+    let job = bed.job(&held).await;
+    let (indexer, tree) = (bed.other(None), bed.repo.0.clone());
+    let lookup = tokio::spawn(async move { look(&indexer, &tree, "Deep").await });
+    bed.until(|| bed.times("user") + bed.times("other-user") == 2).await;
+    assert_eq!(bed.times("one") + bed.times("two"), 0, "no place is left for them");
+    // The job lists the related libraries only after those that others bring, and then waits at the first one.
+    bed.hold(&["first"]);
+    let said = lookup.await.unwrap();
+    assert!(said.contains(FOUND) && !job.is_finished(), "{said}");
+    bed.release();
+    job.await.unwrap().unwrap();
+}

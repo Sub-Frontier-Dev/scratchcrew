@@ -15,7 +15,7 @@ use super::types_in::{Look, look};
 use super::{hash, names, read_json, write_json};
 use scratchcrew_base::flock::{self, Held};
 
-/// How many libraries a lookup indexes at once.
+/// How many libraries a lookup indexes that declare the name, and how many that only can have it.
 pub(super) const MOST: usize = 2;
 /// How long a lookup searches the libraries that no job indexes.
 const LONGEST: Duration = Duration::from_secs(3);
@@ -50,6 +50,14 @@ enum Rank {
     Unknown,
 }
 
+/// How many libraries the lookup may still index. Those that declare the name have places of their own, because the
+/// lookup can learn of them after the others.
+#[derive(Clone, Copy)]
+struct Room {
+    declaring: usize,
+    others: usize,
+}
+
 /// The search for one name.
 #[derive(Clone)]
 pub(super) struct Search {
@@ -58,8 +66,7 @@ pub(super) struct Search {
     owners: Vec<String>,
     file: PathBuf,
     missing: Missing,
-    /// How many libraries the lookup may still index.
-    room: usize,
+    room: Room,
     /// What this lookup saw in the libraries that wait for the job, because it looks at them again and again.
     looked: BTreeMap<u64, Look>,
 }
@@ -79,7 +86,14 @@ impl Search {
         let missing = kept(&file).names.into_iter().find(|missing| missing.name == name);
         let mut owners: Vec<String> = names::parts(wanted).iter().map(|part| part.to_lowercase()).collect();
         owners.pop();
-        Search { room: MOST, looked: BTreeMap::new(), name: name.into(), owners, file, missing: missing.unwrap_or_else(|| Missing { name: name.into(), ..Missing::default() }) }
+        Search {
+            room: Room { declaring: MOST, others: MOST },
+            looked: BTreeMap::new(),
+            name: name.into(),
+            owners,
+            file,
+            missing: missing.unwrap_or_else(|| Missing { name: name.into(), ..Missing::default() }),
+        }
     }
 
     /// The parts in front of the name that the name of the library has too.
@@ -116,10 +130,13 @@ impl Search {
             found.retain(|((_, rank), _)| !matches!(rank, Rank::Uses(_)));
         }
         found.sort_by_key(|(order, _)| *order);
-        let left = found.len().saturating_sub(self.room);
-        let libraries: Vec<Library> = found.into_iter().take(self.room).map(|(_, library)| library).collect();
-        self.room -= libraries.len();
-        Holders { libraries, left }
+        let (declaring, others): (Vec<_>, Vec<_>) = found.into_iter().partition(|((_, rank), _)| matches!(rank, Rank::Declares(_)));
+        let count = declaring.len() + others.len();
+        // The others get their turn once no library that declares the name can come in.
+        let (room, best) = if declaring.is_empty() || self.room.declaring == 0 { (&mut self.room.others, others) } else { (&mut self.room.declaring, declaring) };
+        let libraries: Vec<Library> = best.into_iter().take(*room).map(|(_, library)| library).collect();
+        *room -= libraries.len();
+        Holders { left: count - libraries.len(), libraries }
     }
 
     /// The first libraries that declare the name, of those that no job indexes. The one that the name mentions comes first, then
@@ -138,12 +155,12 @@ impl Search {
         let mut unknown = Vec::new();
         for library in libraries.drain(..) {
             // Without room, the look still tells which libraries lack the name.
-            if self.room > 0 && holders.libraries.len() == self.room || Instant::now() >= end {
+            if self.room.declaring > 0 && holders.libraries.len() == self.room.declaring || Instant::now() >= end {
                 break;
             }
             holders.left -= 1;
             match look(&library, tree, &self.name, false) {
-                Look::Holds { is_declared: true, .. } if self.room == 0 => holders.left += 1,
+                Look::Holds { is_declared: true, .. } if self.room.declaring == 0 => holders.left += 1,
                 Look::Holds { is_declared: true, .. } => holders.libraries.push(library),
                 Look::Unknown => unknown.push(library),
                 Look::Holds { .. } | Look::Lacks if library.of_tree => {}
@@ -153,10 +170,11 @@ impl Search {
             }
         }
         // Only the index can tell what these hold.
-        let room = if holders.libraries.is_empty() { self.room.min(unknown.len()) } else { 0 };
+        self.room.declaring -= holders.libraries.len();
+        let room = if holders.libraries.is_empty() { self.room.others.min(unknown.len()) } else { 0 };
+        self.room.others -= room;
         holders.left += unknown.len() - room;
         holders.libraries.extend(unknown.into_iter().take(room));
-        self.room -= holders.libraries.len();
         holders
     }
 
@@ -256,12 +274,13 @@ mod tests {
         }
         let with = || [all(), vec![library(&dir, "declares", "class Name")]].concat();
         let found = search().waiting(with(), &dir.0);
-        assert_eq!((names(&found), found.left), (vec!["declares", "one"], 2));
+        assert_eq!((names(&found), found.left), (vec!["declares"], 3));
         let found = search().others(with(), &dir.0);
         assert_eq!((names(&found), found.left), (vec!["declares"], 3));
         let mut one = search();
         assert_eq!(one.waiting(all(), &dir.0).libraries.len(), MOST);
         let (again, others) = (one.waiting(vec![far("three")], &dir.0), one.others(with(), &dir.0));
-        assert_eq!((names(&again), again.left, names(&others), others.left), (vec![], 1, vec![], 4), "the limit counts for the whole lookup");
+        assert_eq!((names(&again), again.left, names(&others), others.left), (vec![], 1, vec!["declares"], 3), "the limit counts for the whole lookup");
+        assert_eq!(names(&one.waiting(vec![library(&dir, "late", "class Name")], &dir.0)), ["late"], "one that declares the name has a place of its own");
     }
 }

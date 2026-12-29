@@ -312,6 +312,7 @@ A worker cannot read the code index of another repository. It sees the index of 
 
 - Do not give library questions to a very small model. The `code-researcher` is the role for them.
 - The graph can miss code. If a part of a file does not parse, its definitions and calls can be missing, and so can the class around it. An answer that depends on such a file names the file and the lines, so that the agent reads them.
+- A class or a file can have several functions with one name and different parameters. The graph has one entry for them, with the lines of the last one. Read the file for the others.
 - In TypeScript type files, the methods of an interface are not separate entries. To see them, find the interface, then search its text.
 - Decompiled files and the signature files of Java and Kotlin show no comments.
 - The signature files of PHP describe all versions of PHP and many extensions at once. A mark such as `@since 8.4` or `@removed 8.0` says which versions have a function. The index also holds functions that the PHP of your project does not have.

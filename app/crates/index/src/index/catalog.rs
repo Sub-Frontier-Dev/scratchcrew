@@ -249,14 +249,15 @@ impl Catalog {
                 None => texts.say("catalog-version-only", &[("ENTRY", &entry.name), ("VERSION", &entry.version)]),
             })
         };
-        let sentence = |(part, is_own): (&str, bool)| {
+        let named = |is_own: bool| {
             let libraries: BTreeSet<String> = all.iter().filter_map(|entry| of(entry, is_own)).collect();
             let more = if libraries.len() > MOST_OTHER { texts.say("catalog-and-more", &[("MORE", &(libraries.len() - MOST_OTHER))]) } else { String::new() };
             let shown = libraries.iter().take(MOST_OTHER).cloned().collect::<Vec<_>>().join(", ");
-            (!libraries.is_empty()).then(|| texts.say(part, &[("LIBRARIES", &(shown + &more))]) + "\n")
+            (!libraries.is_empty()).then(|| shown + &more)
         };
-        let said: String = [("catalog-other-build", false), ("catalog-other-installed", true)].into_iter().filter_map(sentence).collect();
-        (!said.is_empty()).then_some(said)
+        let of_build = named(false).map(|libraries| texts.say("catalog-other-build", &[("LIBRARIES", &libraries)]) + "\n");
+        let installed = named(true).map(|libraries| texts.say("catalog-other-installed", &[("LIBRARIES", &libraries)]) + "\n");
+        (of_build.is_some() || installed.is_some()).then(|| [of_build, installed].into_iter().flatten().collect())
     }
 
     /// The same for the libraries whose projects an answer names.

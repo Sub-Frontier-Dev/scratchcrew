@@ -220,16 +220,18 @@ async fn a_library_that_only_waits_leaves_its_place_to_the_next_one() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_standard_library_is_indexed_while_the_build_tool_runs() {
     let bed = Bed::new();
-    bed.answer("list", &[bed.library("std", "fn print()", json!({"standard": true})), bed.library("web", "fn serve()", json!({"direct": true}))]);
+    let guessed = bed.library("maybe", "fn print()", json!({"standard": true, "guessed": true}));
+    bed.answer("list", &[bed.library("std", "fn print()", json!({"standard": true})), guessed, bed.library("web", "fn serve()", json!({"direct": true}))]);
     let building = bed.home.file("answers/building", "");
     let done = |name: &str| bed.home.join("cache/lib").join(format!("lib-x-{name}-1.done")).exists();
     let (indexer, repo) = (bed.indexer.clone(), bed.repo.0.clone());
     let build = tokio::spawn(async move { indexer.build(&repo, &[], Some(&repo)).await.unwrap() });
     bed.until(|| done("std")).await;
-    assert!(!build.is_finished() && !done("web"), "only the list of the build names the libraries");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!build.is_finished() && !done("web") && !done("maybe"), "only the list of the build names the libraries");
     std::fs::remove_file(building).unwrap();
     let projects: Vec<_> = build.await.unwrap().libraries.into_iter().filter_map(|entry| entry.project).collect();
-    assert_eq!(projects, ["lib-x-std-1", "lib-x-web-1"]);
+    assert_eq!(projects, ["lib-x-maybe-1", "lib-x-std-1", "lib-x-web-1"]);
 }
 
 /// The server asks the providers for workers. The list of a job by hand names files of the user, which such a call does

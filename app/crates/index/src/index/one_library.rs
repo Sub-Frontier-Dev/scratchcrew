@@ -102,13 +102,14 @@ impl Indexer {
         Ok(results)
     }
 
-    /// Starts the index of the standard libraries that this computer has already. Their graphs are the largest ones,
+    /// Starts the index of the standard libraries that this computer has already and that the build takes for certain. A
+    /// wrong one would keep the right one waiting, because only one large graph is made at a time. Their graphs are the largest ones,
     /// and the build tool, which gives the list, uses little of this computer while it downloads. The providers keep
     /// files in one folder for each work tree, so this list comes before the one of the build tool, not beside it. The
     /// result does not count: the build asks for the same libraries again and then finds them done, or reports the failure.
     pub(super) async fn start_standard(self: &Arc<Self>, tree: &Path, turns: &Arc<Semaphore>) {
         let (libraries, _) = self.libraries(tree, None).await;
-        let is_here = |library: &Library| library.standard && library.missing.is_none();
+        let is_here = |library: &Library| library.standard && !library.guessed && library.missing.is_none();
         let jobs = libraries.into_iter().filter(is_here).enumerate().map(|(at, library)| Job { at, library, again: false }).collect();
         let (me, tree, turns) = (self.clone(), tree.to_path_buf(), turns.clone());
         tokio::spawn(async move {

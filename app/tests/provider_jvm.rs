@@ -519,3 +519,34 @@ fn a_build_that_failed_for_a_silent_server_still_has_what_lies_in_the_cache() {
     assert_eq!(found, [("io.demo.gone 1.0".to_string(), "the build did not get it: no file from https://corp.example: refused".to_string())]);
     assert_eq!(missing(&lines).iter().filter(|(name, _)| name.starts_with("io.demo.")).count(), 3, "{lines:?}");
 }
+
+/// The index starts with a standard library before the build only if the build takes the same one.
+#[test]
+fn a_java_that_nothing_names_before_the_build_is_a_guess() {
+    // No computer has these versions.
+    let (one, other, another) = ("91.0.1", "91.0.2", "92.0.1");
+    for (installed, pin, built, guessed) in [
+        (vec![another], "", None, true),
+        (vec![one, another], "", None, true),
+        (vec![one, another], "jvmToolchain(91)", None, false),
+        (vec![one, other], "jvmToolchain(91)", None, true),
+        (vec![one, another], "", Some(one), false),
+        (vec![one, other], "jvmToolchain(91)", Some(one), false),
+    ] {
+        let (bed, tree) = (Bed::new(), project());
+        tree.file("build.gradle.kts", pin);
+        bed.home.file("sdkman/bin/sdkman-init.sh", "");
+        let home = |version: &str| bed.home.join("sdkman/candidates/java").join(version);
+        for version in &installed {
+            bed.home.file(&format!("sdkman/candidates/java/{version}/release"), &format!("JAVA_VERSION=\"{version}\"\n"));
+            bed.home.file(&format!("sdkman/candidates/java/{version}/lib/src.zip"), "");
+        }
+        if let Some(version) = built {
+            bed.home.file("state/resolved.json", &json!({"tree": tree.0, "libraries": [], "jdk": home(version)}).to_string());
+        }
+        let lines = bed.call(&tree, &["list"], None).unwrap();
+        let std = lines.iter().find(|line| line["ecosystem"] == "jdk").unwrap();
+        assert_eq!(std["guessed"].as_bool().unwrap_or_default(), guessed, "{installed:?} {pin} {built:?}: {std}");
+        assert!(built.is_none_or(|version| std["version"] == version), "{std}");
+    }
+}

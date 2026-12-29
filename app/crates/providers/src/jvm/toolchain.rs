@@ -197,7 +197,10 @@ pub(crate) fn standard_library(tree: &Path, build: Option<&Build>, install: bool
     if let Some((home, source)) = fits.iter().find_map(|h| Some((h, sources_of(h)?))) {
         // From Java 9 on, src.zip has a folder for each module, such as java.base.
         let modular = registry::zip_names(&source).is_ok_and(|names| names.iter().any(|n| n.starts_with("java.base/")));
-        return Ok(sources(Library { source: Some(source), import_skip: usize::from(modular), ..standard(release(home).unwrap_or_default()) }));
+        // Several installs of one Java version can differ in their release, and the build takes one of them.
+        let is_same = || fits.iter().all(|other| release(other) == release(home));
+        let is_named = of_build.is_some() || pinned.is_some() && (chosen.as_ref() == Some(home) || is_same());
+        return Ok(sources(Library { source: Some(source), import_skip: usize::from(modular), guessed: !is_named, ..standard(release(home).unwrap_or_default()) }));
     }
     let advice = format!("run: sdk install java <{}.x-tem>, see: sdk list java", wanted.map_or("version".into(), |w| w.to_string()));
     let (version, why) = match (fits.first(), wanted) {

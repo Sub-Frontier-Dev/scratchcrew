@@ -81,6 +81,9 @@ pub struct Library {
     pub download: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub signatures: bool,
+    /// Nothing names this version before the build runs, and the build can take another one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub guessed: bool,
     /// Another work tree with the same build files can have other content for this library, because
     /// nothing in the build files names the content.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

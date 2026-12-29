@@ -50,7 +50,7 @@ const OF_PROJECTS: [Cow<'static, str>; 25] = [
 
 /// What the build tools leave in the folders that they make. It holds for all providers, as a build can
 /// copy or download files of each language.
-pub(crate) static MADE: [BuildMark; 14] = [
+pub(crate) static MADE: [BuildMark; 15] = [
     mark("CMakeCache.txt", &[Cow::Borrowed("CMakeLists.txt")]),
     mark("meson-private", &[]),
     // The script that `configure` of Autoconf writes.
@@ -71,6 +71,8 @@ pub(crate) static MADE: [BuildMark; 14] = [
     mark(".signature.p7s", &[]),
     // The AWS CDK copies the code of each function into a folder here, with its build files.
     mark("cdk.out", &[]),
+    // The code of a Git repository in the cache of Bundler, which can lie under any name.
+    mark(".bundlecache", &[]),
     // A folder of installed gems. Bundler can put one into the project under any name.
     BuildMark { path: Cow::Borrowed("specifications"), with: Cow::Borrowed(&[Cow::Borrowed("gems"), Cow::Borrowed("build_info")]), unless: Cow::Borrowed(&[]) },
 ];

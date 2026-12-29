@@ -93,7 +93,7 @@ fn a_provider_lists_a_project_only_where_its_build_files_count() {
 /// The files that the build tools left in a folder with a free name.
 #[test]
 fn no_provider_reads_a_project_in_a_folder_that_a_build_made() {
-    let made: [&[&str]; 14] = [
+    let made: [&[&str]; 15] = [
         &["CMakeCache.txt"],
         &["meson-private/coredata.dat"],
         &["config.status"],
@@ -107,6 +107,7 @@ fn no_provider_reads_a_project_in_a_folder_that_a_build_made() {
         &[".nupkg.metadata"],
         &[".signature.p7s"],
         &["cdk.out"],
+        &[".bundlecache"],
         &["gems/shop-1.0/lib/shop.rb", "build_info/shop-1.0.info", "specifications/shop-1.0"],
     ];
     for project in PROJECTS {

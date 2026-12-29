@@ -57,7 +57,7 @@ fn names(provider: &str, bed: &Bed) -> (Vec<&'static str>, Option<&'static str>)
         "python" => (vec!["lib", "deep", "absent"], Some("release")),
         "rust" => (vec!["lib", "deep", "app"], Some("release")),
         "dotnet" => (vec!["Lib", "App"], Some("Release")),
-        "jvm" => (vec!["io.demo:lib", "io.demo:deep"], Some("io.demo:release")),
+        "jvm" => (vec!["io.demo:lib", "io.demo:deep", "io.demo:compiled"], Some("io.demo:release")),
         "php" => (vec!["fork/lib", "a/shop"], Some("shop/release")),
         "lua" => (vec!["tool", "absent", "shop"], None),
         "ruby" => (vec!["pay", "deep"], Some("release")),

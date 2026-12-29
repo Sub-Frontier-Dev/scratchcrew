@@ -298,7 +298,7 @@ A worker that downloads library code through `web_fetch` gets the same note. Wit
 | Ruby | Installed gems of `Gemfile.lock`, the standard library, the built-in classes from their signatures | rubygems.org |
 | C, C++ | The headers of the compiler and of the C library, libraries that CMake, Meson, Conan or vcpkg downloads, headers of the packages that xmake installed and of system libraries | None |
 
-If a Java or Kotlin library has no sources, the provider writes signature files. They show the public and protected classes and functions without bodies or comments. A new language needs one new provider. See the [provider contract](providers.md).
+If a Java or Kotlin library has no sources, the provider writes signature files. They show the public and protected classes and functions without bodies or comments. The names of the parameters are not known, so the files call them `p1`, `p2` and so on. A name of Kotlin or Scala that Java does not accept gets another form, and a comment in its line has the real one. A new language needs one new provider. See the [provider contract](providers.md).
 
 For Maven, the provider reads the libraries from the pom files and downloads their archives. So a Maven project with several modules needs no build and no `mvn install` first. A module of the project itself is not in the list of libraries, because the index has its code from the repository.
 

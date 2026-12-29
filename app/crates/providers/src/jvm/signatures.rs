@@ -4,12 +4,23 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::LazyLock;
 
 use anyhow::{Context, Result, bail};
-use regex::Regex;
 
+use super::declarations;
 use crate::{files, registry, set, tool};
+
+/// The key for the signatures of `archive`. Like each key of files, it is a list. The form of the files is in it, so
+/// that the index sees a change of the form, and it is the name of no file.
+pub(crate) fn key(archive: &Path) -> String {
+    serde_json::json!([archive.display().to_string(), declarations::FORM]).to_string()
+}
+
+/// The archive in a key.
+pub(crate) fn archive(key: &str) -> Result<PathBuf> {
+    let parts: Vec<PathBuf> = serde_json::from_str(key).context("the key names no archive")?;
+    parts.into_iter().next().context("the key names no archive")
+}
 
 fn javap() -> String {
     set("JAVA_HOME").map_or("javap".into(), |home| Path::new(&home).join("bin/javap").display().to_string())
@@ -62,7 +73,7 @@ pub(crate) fn write(archive: &Path, target: &Path) -> Result<()> {
         if !done.status.success() {
             bail!("javap failed: {}", tool::lines(&done).iter().take(8).cloned().collect::<Vec<_>>().join("\n"));
         }
-        for (file, text) in split(&String::from_utf8_lossy(&done.stdout)) {
+        for (file, text) in declarations::files(&String::from_utf8_lossy(&done.stdout)) {
             let file = target.join(file);
             let folder = file.parent().unwrap_or(target);
             std::fs::create_dir_all(folder).with_context(|| format!("cannot make the folder {}", folder.display()))?;
@@ -72,33 +83,14 @@ pub(crate) fn write(archive: &Path, target: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The output of `javap` as one file for each class, with its path.
-fn split(text: &str) -> Vec<(PathBuf, String)> {
-    static HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:class|interface|enum)\s+([\w.$]+)").expect("the pattern is valid"));
-    static END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\}(?:\n|\z)").expect("the pattern is valid"));
-    let mut found = Vec::new();
-    for block in END.split(text) {
-        let lines: Vec<&str> = block.lines().filter(|l| !l.starts_with("Compiled from")).collect();
-        let Some((head, full)) = lines.iter().find_map(|l| HEAD.captures(l).map(|c| (*l, c[1].to_string()))) else { continue };
-        let (package, simple) = full.rsplit_once('.').unwrap_or(("", &full));
-        let body = lines.join("\n").replace(head, &head.replacen(&full, simple, 1)).replace(&format!(" {full}("), &format!(" {simple}("));
-        let start = if package.is_empty() { String::new() } else { format!("package {package};\n\n") };
-        found.push((Path::new(&package.replace('.', "/")).join(format!("{simple}.java")), format!("{start}{body}\n}}\n")));
-    }
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn each_class_becomes_a_file_of_its_package() {
-        let text = "Compiled from \"Core.java\"\npublic class io.demo.Core {\n  public io.demo.Core(int);\n  public void run();\n}\npublic interface Top {\n}\n";
-        let files = split(text);
-        assert_eq!(files[0], (PathBuf::from("io/demo/Core.java"), "package io.demo;\n\npublic class Core {\n  public Core(int);\n  public void run();\n}\n".into()));
-        assert_eq!(files[1], (PathBuf::from("Top.java"), "public interface Top {\n}\n".into()));
-        assert_eq!(files.len(), 2);
+    fn a_key_names_its_archive_and_the_form_of_the_files() {
+        assert_eq!(archive(&key(Path::new("/a/b c.jar"))).unwrap(), Path::new("/a/b c.jar"));
+        assert!(archive("/a/b.jar").is_err());
     }
 
     #[test]

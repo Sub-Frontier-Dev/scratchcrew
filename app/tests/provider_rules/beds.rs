@@ -190,9 +190,14 @@ fn jvm() -> Bed {
     let release = json!({"group": "io.demo", "artifact": "release", "version": "2.0.0", "direct": true, "public": true, "sources": cached, "binary": cached});
     let deep = json!({"group": "io.demo", "artifact": "deep", "version": "3.0.0", "direct": false});
     let bundle = json!({"group": "io.demo", "artifact": "bundle", "version": "4.0.0", "direct": true});
+    // It publishes no sources, so its signatures come from its classes.
+    let binary = bed.home.file("feed/io/demo/compiled/5.0.0/compiled-5.0.0.jar", "classes");
+    let compiled = json!({"group": "io.demo", "artifact": "compiled", "version": "5.0.0", "direct": true, "binary": binary});
     let about = "<project><dependencies><dependency><groupId>io.demo</groupId><artifactId>deep</artifactId></dependency></dependencies></project>";
     bed.home.file(".gradle/caches/modules-2/files-2.1/io.demo/bundle/4.0.0/ab/bundle-4.0.0.pom", about);
-    bed.home.file("state/resolved.json", &json!({"tree": bed.tree.0, "libraries": [library, release, deep, bundle]}).to_string());
+    bed.home.file("state/resolved.json", &json!({"tree": bed.tree.0, "libraries": [library, release, deep, bundle, compiled]}).to_string());
+    std::fs::create_dir(bed.home.join("bin")).unwrap();
+    bed.home.program("bin/javap", "#!/bin/sh\nexit 0\n");
     let home = bed.home.0.clone();
     bed.with("JAVA_HOME", home.clone()).with("SDKMAN_DIR", home)
 }

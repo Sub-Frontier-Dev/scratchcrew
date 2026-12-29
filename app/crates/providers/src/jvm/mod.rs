@@ -7,6 +7,7 @@
 mod build;
 mod catalog;
 mod content;
+mod declarations;
 mod maven;
 mod plugins;
 mod signatures;
@@ -96,7 +97,7 @@ fn entry(at: &Coordinate) -> Library {
 
 /// A library whose signatures come from its compiled archive, as it publishes no sources.
 fn signed(library: Library, archive: &Path) -> Library {
-    Library { version: of_signatures(&library.version), fetch: Some(archive.display().to_string()), signatures: true, ..library }
+    Library { version: of_signatures(&library.version), fetch: Some(signatures::key(archive)), signatures: true, ..library }
 }
 
 /// One library of the last build, for the work tree `tree`.
@@ -446,7 +447,7 @@ impl Provider for Jvm {
     }
 
     fn fetch(&self, key: &str, target: &Path) -> Result<()> {
-        signatures::write(Path::new(key), target)
+        signatures::write(&signatures::archive(key)?, target)
     }
 }
 

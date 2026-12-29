@@ -342,7 +342,7 @@ Examples: `import {folder}.{name};` for Java and Kotlin, `use serde::{module::}:
 
 `scratchcrew` indexes a library with the same `ecosystem`, `name` and `version` once for all repositories. So a version must name one content. A package that is no release of the public registry, such as a fork, a patched package or one from a folder, needs a version of its own. The providers that come with `scratchcrew` add a mark of its commit, its checksum or its work tree, as in `1.0.0#0123456789ab`.
 
-If a library publishes no sources, write signature files. A signature file holds the public classes and functions without their bodies. The `jvm` provider does this. The `dotnet` provider writes the C# code that its decompiler gives.
+If a library publishes no sources, write signature files. A signature file holds the public classes and functions without their bodies. It must be valid for the grammar of its language, because the code graph loses each line that does not parse, and often the lines around it. The `jvm` provider does this. The `dotnet` provider writes the C# code that its decompiler gives.
 
 This is an example of a line:
 

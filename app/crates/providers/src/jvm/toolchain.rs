@@ -216,7 +216,7 @@ pub(crate) fn distribution(of: Tool, tree: &Path, build: Option<&Build>, install
     Ok(match (home, version) {
         (Some(home), Some(version)) => {
             let library = sources(entry(of_signatures(&version)));
-            Library { include: strings(&[".java"]), fetch: Some(home.join("lib").display().to_string()), ..library }
+            Library { include: strings(&[".java"]), fetch: Some(super::signatures::key(&home.join("lib"))), ..library }
         }
         (_, version) => {
             let download = format!("run: sdk install {} {}", of.name(), version.as_deref().unwrap_or_default());

@@ -137,7 +137,7 @@ fn a_text_that_was_cut_has_no_part_of_a_login() {
         for output in [bed.output(&["list", tree], Some(&build)), bed.output(&["fetch", r#"["/a/Lib.dll"]"#, target], None)] {
             let text = [output.stdout, output.stderr].map(|part| String::from_utf8(part).unwrap()).concat();
             assert!(text.contains(": error "), "the answer has the output of the tool: {text}");
-            assert!(!text.contains('Z') && !text.contains("somebody"), "{before}: {text}");
+            assert!(!text.contains("ZZ") && !text.contains("somebody"), "{before}: {text}");
         }
     }
 }

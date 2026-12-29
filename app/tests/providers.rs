@@ -648,7 +648,7 @@ fn java_installs_a_missing_jdk_with_sdkman_only_during_a_build() {
     assert!(sdkman.join("candidates/java/99.0.5.1+2-tem").is_dir());
 }
 
-/// A SDKMAN that installs a JDK, and a Gradle that lists a library only with that JDK.
+/// A SDKMAN that installs a JDK, and a Gradle that lists a library only with that JDK, as the computer can have another.
 fn sdkman_with_java(home: &Folder) -> std::path::PathBuf {
     home.file(
         "sdkman/bin/sdkman-init.sh",
@@ -663,7 +663,7 @@ fn sdkman_with_java(home: &Folder) -> std::path::PathBuf {
     );
     home.program(
         "gradle-of-test",
-        "#!/bin/sh\n[ -e \"$JAVA_HOME/release\" ] || { echo 'Cannot find a Java installation' >&2; exit 1; }\nprintf 'SCRATCHCREW-LIB\\tio.demo\\tcore\\t1.0\\tdirect\\t\\t\\n'\n",
+        "#!/bin/sh\nread -r version 2>/dev/null <\"$JAVA_HOME/release\"\n[ \"$version\" = 'JAVA_VERSION=\"99.0.5\"' ] || { echo 'Cannot find a Java installation' >&2; exit 1; }\nprintf 'SCRATCHCREW-LIB\\tio.demo\\tcore\\t1.0\\tdirect\\t\\t\\n'\n",
     )
 }
 

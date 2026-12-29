@@ -8,6 +8,7 @@ mod cmake;
 mod compiler;
 mod conan;
 mod conan_home;
+mod conan_store;
 mod database;
 mod distribution;
 mod external;

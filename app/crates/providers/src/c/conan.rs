@@ -146,7 +146,8 @@ impl Conan {
         // Conan installs nothing without a profile, so a folder without one belongs to nobody.
         let has_user = !files::entries(&user.join(conan_home::PROFILES), |_| true).is_empty();
         if has_user {
-            conan_home::without_logins(&user, &own)?;
+            let store = conan_home::has_other_store(&user).then(|| conan.setting(conan_home::STORE_SETTING)).transpose()?.flatten();
+            conan_home::without_logins(&user, &own, store.map(PathBuf::from))?;
         } else {
             conan_home::alone(&own)?;
         }
@@ -167,6 +168,12 @@ impl Conan {
             logins::remove(&mut command, home.parent().context("a folder without a parent")?)?;
         }
         tool::run(&mut command)
+    }
+
+    /// The value of a setting of the user, which can be a template.
+    fn setting(&self, name: &str) -> Result<Option<String>> {
+        let done = self.checked(&["config", "show", name])?;
+        Ok(String::from_utf8_lossy(&done.stdout).lines().find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(':').map(|value| value.trim().to_string())))
     }
 
     fn checked(&self, arguments: &[&str]) -> Result<Output> {

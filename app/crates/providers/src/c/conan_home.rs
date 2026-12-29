@@ -1,5 +1,5 @@
 //! The folder of Conan for one work tree. If the user has one, the new folder takes its settings, its servers and
-//! its packages, but no login. So a package behind a login is in the list only after the user installed it: the
+//! its packages, but no login, and Conan writes nothing into the folder of the user. So a package behind a login is in the list only after the user installed it: the
 //! project names the packages, and a worker can change the project.
 
 use std::path::{Path, PathBuf};
@@ -7,16 +7,20 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::build::add_links;
+use super::conan_store;
 use crate::{files, set};
 
 pub(super) const PROFILES: &str = "profiles";
 const SETTINGS: &str = "global.conf";
 const SERVERS: &str = "remotes.json";
 /// What else counts for a package, without the files that can hold a login.
-const TAKEN: [&str; 4] = [PROFILES, "settings.yml", "settings_user.yml", "editable_packages.json"];
+const TAKEN: [&str; 6] = [PROFILES, "settings.yml", "settings_user.yml", "editable_packages.json", "version.txt", EXTENSIONS];
 const EXTENSIONS: &str = "extensions";
-const PLUGINS: &str = "plugins";
+/// The folder of the packages, unless the setting says something else.
+const STORE: &str = "p";
+pub(super) const STORE_SETTING: &str = "core.cache:storage_path";
+/// Settings with a login, or with a folder of the user into which Conan writes.
+const NOT_TAKEN: [&str; 3] = ["client_cert", STORE_SETTING, ":download_cache"];
 /// The files with the certificates that the programs of the system trust. Conan brings its own ones.
 const CERTIFICATES: [&str; 3] = ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem"];
 
@@ -47,20 +51,22 @@ fn write(path: &Path, text: &str) -> Result<()> {
 /// The settings of the user, for a folder at another place. Conan reads the file as a template.
 fn settings(text: &str, user: &Path) -> String {
     let user = user.display();
-    // The setting for a certificate of the user is a login too.
-    let kept: String = text.lines().filter(|line| !line.contains("client_cert")).map(|line| format!("{line}\n")).collect();
-    let store = if text.contains("core.cache:storage_path") { String::new() } else { format!("core.cache:storage_path={user}/p\n") };
-    format!("{{% set conan_home_folder = \"{user}\" %}}\n{kept}{store}core:non_interactive=True\n")
+    let kept: String = text.lines().filter(|line| !NOT_TAKEN.iter().any(|name| line.contains(name))).map(|line| format!("{line}\n")).collect();
+    format!("{{% set conan_home_folder = \"{user}\" %}}\n{kept}core:non_interactive=True\n")
 }
 
-/// Makes `own` a folder with what the folder `user` has, without the logins.
-pub(super) fn without_logins(user: &Path, own: &Path) -> Result<()> {
-    add_links(user, own, |path| TAKEN.contains(&files::name(path).as_str()))?;
-    let (extensions, plugins) = (user.join(EXTENSIONS), own.join(EXTENSIONS).join(PLUGINS));
-    std::fs::create_dir_all(&plugins).with_context(|| format!("cannot make {}", plugins.display()))?;
-    add_links(&extensions, &own.join(EXTENSIONS), |path| files::name(path) != PLUGINS)?;
+/// True if the user has another folder for the packages.
+pub(super) fn has_other_store(user: &Path) -> bool {
+    files::text(&user.join(SETTINGS)).is_ok_and(|text| text.contains(STORE_SETTING))
+}
+
+/// Makes `own` a folder with what the folder `user` has, without the logins. `store` is the folder of the packages
+/// of the user, if it is not the usual one.
+pub(super) fn without_logins(user: &Path, own: &Path, store: Option<PathBuf>) -> Result<()> {
     // `auth_remote.py` and `auth_source.py` give Conan a login.
-    add_links(&extensions.join(PLUGINS), &plugins, |path| !files::name(path).starts_with("auth"))?;
+    let wanted = |path: &Path| !files::name(path).starts_with("auth_");
+    TAKEN.iter().try_for_each(|name| conan_store::copy(&user.join(name), &own.join(name), &wanted))?;
+    conan_store::follow(&store.unwrap_or_else(|| user.join(STORE)), &own.join(STORE), &own.join("packages-of-user"))?;
     let text = |name: &str| if user.join(name).is_file() { files::text(&user.join(name)) } else { Ok(String::new()) };
     write(&own.join(SETTINGS), &settings(&text(SETTINGS)?, user))?;
     let servers = text(SERVERS)?;
@@ -100,18 +106,25 @@ mod tests {
             "user/remotes.json",
             r#"{"remotes": [{"name": "a", "url": "https://me:made-up@a.example/x@y", "verify_ssl": false}, {"name": "b", "url": "https://b.example"}]}"#,
         );
-        root.file("user/global.conf", "tools.build:jobs=2\ncore.net.http:client_cert=/c.pem\n");
+        root.file(
+            "user/global.conf",
+            "tools.build:jobs=2\ncore.net.http:client_cert=/c.pem\ncore.cache:storage_path=/x\ncore.sources:download_cache=/y\ncore.download:download_cache=/z\n",
+        );
+        root.file("user/p/cache.sqlite3", "");
         let (user, own) = (root.0.join("user"), root.0.join("own"));
         std::fs::create_dir_all(&own).unwrap();
         for _ in 0..2 {
-            without_logins(&user, &own).unwrap();
+            without_logins(&user, &own, None).unwrap();
         }
         let names = |folder: &str| files::entries(&own.join(folder), |_| true).iter().map(|path| files::name(path)).collect::<Vec<_>>();
-        assert_eq!(names(""), ["extensions", "global.conf", "profiles", "remotes.json", "settings.yml"]);
+        assert_eq!(names(""), ["extensions", "global.conf", "p", "packages-of-user", "profiles", "remotes.json", "settings.yml"]);
         assert_eq!((names("extensions"), names("extensions/plugins")), (vec!["hooks".to_string(), "plugins".into()], vec!["profile.py".to_string()]));
         let servers = files::text(&own.join("remotes.json")).unwrap();
         assert!(servers.contains("https://a.example/x@y") && servers.contains("verify_ssl") && !servers.contains("made-up"), "{servers}");
         let settings = files::text(&own.join("global.conf")).unwrap();
-        assert!(settings.contains("jobs=2") && settings.contains(&format!("storage_path={}/p\n", user.display())) && !settings.contains("c.pem"), "{settings}");
+        assert!(settings.contains("jobs=2") && !["c.pem", "storage_path", "download_cache"].iter().any(|name| settings.contains(name)), "{settings}");
+        // Conan rewrites its extensions after an update.
+        root.file("own/extensions/hooks/a.py", "changed");
+        assert_eq!(files::text(&user.join("extensions/hooks/a.py")).unwrap(), "");
     }
 }

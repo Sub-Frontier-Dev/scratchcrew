@@ -581,7 +581,7 @@ fn meson(folder: &Path, source: &Path, build: &Path, closed: bool, unbuilt: bool
 }
 
 /// Remove a file, a link without its target, or a folder.
-fn remove(path: &Path) -> Result<()> {
+pub(super) fn remove(path: &Path) -> Result<()> {
     let is_folder = path.symlink_metadata().is_ok_and(|m| m.is_dir());
     if is_folder { scratchcrew_base::shared_files::remove_tree(path) } else { std::fs::remove_file(path) }.with_context(|| format!("cannot remove {}", path.display()))
 }

@@ -122,7 +122,7 @@ A build of the index asks the package manager for the sources of all packages. I
 
 A package can have other content for the same version, because its recipe can patch the sources. So the revision of the recipe in Conan, and the port version in vcpkg, are a part of the mark after the version. All work trees share a package only if the build files fix its content. For Conan, `conan.lock` does that. For vcpkg, a baseline in `vcpkg.json` or `vcpkg-configuration.json` does. An overlay port of the project always belongs to its work tree.
 
-If you have a Conan folder with a profile, the provider takes its settings, its list of servers and its packages.
+If you have a Conan folder with a profile, the provider takes its settings, its list of servers and its packages. It writes nothing into your folder. Each work tree has a Conan folder in `SCRATCHCREW_STATE`, with links to the packages that you have. A recipe or a source that you do not have goes there, so another work tree downloads it again.
 
 The provider downloads the packages of Conan and vcpkg itself, and it uses [no login](code-index.md#logins) for that. This holds for a login in your Conan folder, in a variable, in `~/.netrc` and in the settings of Git. If a package lies behind a login, run `conan install` or `vcpkg install` first. The provider then lists the headers that this installation brought.
 

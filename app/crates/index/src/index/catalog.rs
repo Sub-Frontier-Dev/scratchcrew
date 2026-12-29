@@ -246,9 +246,9 @@ mod tests {
             libraries: vec![entry("own", true, None), entry("one", true, other(Some("2.0"))), entry("two", true, other(None)), entry("below", false, other(None))],
             ..Catalog::default()
         };
-        assert!(catalog.text(&texts).contains("project needs: one 1.0 (the project names 2.0), two 1.0. To get"), "{}", catalog.text(&texts));
+        assert!(catalog.text(&texts).contains("project needs: one 1.0 (the project names 2.0), two 1.0. Only a build"), "{}", catalog.text(&texts));
         catalog.libraries = (10..25).map(|at| entry(&format!("lib{at}"), true, other(None))).collect();
-        assert!(catalog.text(&texts).contains("lib19 1.0, and 5 more. To get"), "{}", catalog.text(&texts));
+        assert!(catalog.text(&texts).contains("lib19 1.0, and 5 more. Only a build"), "{}", catalog.text(&texts));
         catalog.libraries = vec![entry("own", true, None)];
         assert!(!catalog.text(&texts).contains("last build"));
     }

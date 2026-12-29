@@ -88,7 +88,7 @@ A project counts as C or C++ if it has code in one of the two languages and a bu
 The provider gives these libraries:
 
 - **The standard library.** The provider asks the compiler where it looks for headers. The entry `std` holds the headers of the compiler, of its C++ library and of the C library.
-- **Downloaded libraries, with their sources.** CMake downloads them with FetchContent or [CPM](https://github.com/cpm-cmake/CPM.cmake), and Meson with its wrap files. The name is `owner/name` of the repository, such as `fmtlib/fmt`. The short name `fmt` works too.
+- **Downloaded libraries, with their sources.** CMake downloads them with FetchContent or [CPM](https://github.com/cpm-cmake/CPM.cmake), and Meson with its wrap files. The name is `owner/name` of the repository, such as `fmtlib/fmt`. The short name `fmt` works too. The index leaves out folders with tests and benchmarks.
 - **Other downloads of CMake.** `ExternalProject_Add` downloads a library only when the project is compiled. The provider compiles nothing, so the list says that the library is missing and names the command for it. After you build the project in a folder of the work tree, the provider takes the sources from there. For `file(DOWNLOAD)`, the provider takes a header, or the folder into which the build file unpacks the archive. If it does not find the sources, the entry says so.
 - **Packages of Conan 2 and vcpkg.** A build of the index gets their sources. See [Conan and vcpkg](#conan-and-vcpkg).
 - **Packages of xmake, with their headers only.** They must be installed. See [xmake](#xmake).

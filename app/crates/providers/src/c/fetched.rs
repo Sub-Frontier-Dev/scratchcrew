@@ -16,8 +16,24 @@ use scratchcrew_index::index::provider::Library;
 
 /// The version of a library whose origin says nothing about its content.
 pub(super) const UNKNOWN: &str = "unknown";
-/// Folders with tests of a library. They hold many names that no program uses.
-const NOT_WANTED: [&str; 4] = ["test", "tests", "testing", "unittests"];
+/// Folders with tests and benchmarks of a library. They hold many names that no program uses.
+const NOT_WANTED: [&str; 8] = ["test", "tests", "testing", "unittests", "bench", "benches", "benchmark", "benchmarks"];
+
+/// True if a folder with such a name is a part of the library itself. Boost has the headers for tests in `boost/test`,
+/// and Google Benchmark has its own in `include/benchmark`, but a folder with tests has code. A library with such a
+/// name has its headers in a folder with this name again, as in `libs/test/include/boost/test`.
+fn is_of_library(folder: &Path) -> Result<bool> {
+    let name = files::name(folder);
+    let mut includes = vec![folder.join("include")];
+    includes.extend(folders(&folder.join("include")));
+    let sources = || files::find(folder, &[], usize::MAX, &sources::is_source);
+    Ok(includes.iter().any(|include| include.join(&name).is_dir())
+        || sources().map(|found| !found.is_empty() && found.iter().all(|file| sources::is_header(&files::name(file))))?)
+}
+
+fn folders(folder: &Path) -> Vec<PathBuf> {
+    files::entries(folder, |name| !name.starts_with('.')).into_iter().filter(|path| path.is_dir() && !path.is_symlink()).collect()
+}
 
 /// A library that comes as sources.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,17 +99,55 @@ impl Fetched {
         if !self.parts.is_empty() {
             return Ok(self.parts.iter().map(|part| self.source.join(part)).collect());
         }
-        let mut found = files::find(&self.source, &NOT_WANTED, usize::MAX, &|name| wanted().any(|end| name.ends_with(end)))?;
+        let mut found = self.find(&|name| wanted().any(|end| name.ends_with(end)))?;
         found.extend(self.headers_without_ending()?);
         found.sort();
         Ok(found)
+    }
+
+    fn find(&self, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<PathBuf>> {
+        let (mut found, more) = (files::find(&self.source, &NOT_WANTED, usize::MAX, wanted)?, self.of_library()?);
+        for folder in more {
+            found.extend(files::find(&folder, &NOT_WANTED, usize::MAX, wanted)?);
+        }
+        Ok(found)
+    }
+
+    /// The folders that belong to the library, although their names are those of tests and benchmarks.
+    fn of_library(&self) -> Result<Vec<PathBuf>> {
+        let (mut found, mut open) = (Vec::new(), vec![self.source.clone()]);
+        while let Some(folder) = open.pop() {
+            for path in folders(&folder) {
+                if NOT_WANTED.contains(&files::name(&path).as_str()) {
+                    if !is_of_library(&path)? {
+                        continue;
+                    }
+                    found.push(path.clone());
+                }
+                open.push(path);
+            }
+        }
+        Ok(found)
+    }
+
+    /// What the index takes. It leaves folders out by their names, so the files are named one by one if one name
+    /// stands for tests and for a part of the library.
+    fn taken(&self, library: Library) -> Result<Library> {
+        // The files of the parts are named one by one.
+        if !self.parts.is_empty() {
+            return Ok(Library { parts: self.parts.clone(), ..library });
+        }
+        if self.of_library()?.is_empty() {
+            return Ok(Library { include: wanted().map(String::from).collect(), exclude: crate::strings(&NOT_WANTED), ..library });
+        }
+        Ok(Library { parts: self.files()?.iter().filter_map(|file| file.strip_prefix(&self.source).ok()).map(Path::to_path_buf).collect(), ..library })
     }
 
     fn headers_without_ending(&self) -> Result<Vec<PathBuf>> {
         if !self.parts.is_empty() {
             return Ok(sources::without_ending(self.parts.iter().map(|part| self.source.join(part)).filter(|part| !files::name(part).contains('.'))));
         }
-        Ok(sources::without_ending(files::find(&self.source, &NOT_WANTED, usize::MAX, &|name| !name.contains('.'))?))
+        Ok(sources::without_ending(self.find(&|name| !name.contains('.'))?))
     }
 
     /// The headers without an ending, for the entry of the library.
@@ -132,9 +186,8 @@ impl Fetched {
             Err(e) => return Library { missing: Some(format!("{e:#}")), ..library },
         };
         let version = if self.headers { format!("{version}-signatures") } else { version };
-        let library = Library { version, of_tree, languages, source: Some(self.source.clone()), signatures: self.headers, parts: self.parts.clone(), ..library };
-        // The files of the parts are named one by one.
-        if self.parts.is_empty() { Library { include: wanted().map(String::from).collect(), exclude: crate::strings(&NOT_WANTED), ..library } } else { library }
+        let known = Library { version, of_tree, languages, source: Some(self.source.clone()), signatures: self.headers, ..library.clone() };
+        self.taken(known).unwrap_or_else(|e| Library { missing: Some(format!("{e:#}")), ..library })
     }
 
     /// Copy the sources into a folder below `kept` that has its name from their content. The next build
@@ -156,4 +209,41 @@ impl Fetched {
 /// The endings of the files that the index takes from a library with sources.
 fn wanted() -> impl Iterator<Item = &'static str> {
     sources::endings().chain([".md"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tests_and_benchmarks_stay_out_and_a_part_of_the_library_with_such_a_name_stays() {
+        let root = scratchcrew_testing::Folder::new("c-fetched");
+        let wanted = [
+            "boost/any.hpp",
+            "boost/test/impl/a.ipp",
+            "boost/test/tools/old/a.hpp",
+            "boost/test/unit_test.hpp",
+            "include/benchmark/benchmark.h",
+            "libs/test/include/boost/test/a.hpp",
+            "libs/test/src/a.cpp",
+            "src/a.cc",
+        ];
+        let others = ["bench/btl/a.hh", "bench/sum.cpp", "benchmarks/a.cc", "libs/test/test/a.cpp", "test/main.h", "test/sub/main.cpp", "tests/src/a.cpp", "tests/include/a.h"];
+        wanted.iter().chain(&others).for_each(|name| drop(root.file(name, "")));
+        let library = Fetched { name: "a".into(), source: root.0.clone(), ..Fetched::default() };
+        let paths = |found: &[PathBuf]| found.iter().map(|file| file.display().to_string()).collect::<Vec<_>>();
+        let shown = |library: &Fetched| paths(&library.files().unwrap().iter().map(|file| file.strip_prefix(&library.source).unwrap().to_path_buf()).collect::<Vec<_>>());
+        assert_eq!(shown(&library), wanted);
+        let entry = library.library();
+        assert_eq!((paths(&entry.parts), entry.exclude), (wanted.map(String::from).to_vec(), Vec::new()), "`test` has both kinds");
+        let mut copy = library.clone();
+        copy.freeze(&root.0.join(".kept")).unwrap();
+        assert_eq!((shown(&copy), paths(&copy.library().parts)), (wanted.map(String::from).to_vec(), wanted.map(String::from).to_vec()));
+
+        for folder in ["boost", "include", "libs"] {
+            std::fs::remove_dir_all(root.0.join(folder)).unwrap();
+        }
+        let entry = library.library();
+        assert_eq!((shown(&library), entry.parts.len(), entry.exclude.len()), (vec!["src/a.cc".to_string()], 0, NOT_WANTED.len()));
+    }
 }

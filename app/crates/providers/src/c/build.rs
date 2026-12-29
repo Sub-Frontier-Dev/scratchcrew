@@ -22,7 +22,7 @@ use scratchcrew_base::flock::{self, Held};
 use scratchcrew_index::index::{read_json, write_json};
 
 /// Raise it when a build gives more or other facts, so that an older answer is made anew.
-const FORMAT: &str = "6";
+const FORMAT: &str = "7";
 const LOCK: &str = "build.lock";
 /// The variables with the folder of downloads that all builds of the user share.
 pub(super) const CPM_CACHE: &str = "CPM_SOURCE_CACHE";

@@ -11,12 +11,12 @@ The harness is what surrounds crewhand: `scratchcrew delegate` starts one worker
 
 Answer these questions in order. Stop at the first yes.
 
-1. Does the change parse text, JSON, TOML, YAML or Markdown? Does it decide between cases, hold a list or a default, or compute a value? Then it goes into a module of `app/src`. A step of the start or the end of a worker goes into `app/crates/worker/src/delegate`.
+1. Does the change parse text, JSON, TOML, YAML or Markdown? Does it decide between cases, hold a list or a default, or compute a value? Then it goes into the crate of `app/crates` that owns its kind, as the table of crates in `docs/development.md` shows. A step of the start or the end of a worker goes into `app/crates/worker/src/delegate`.
 2. Does it change the config of crewhand? Then it goes into `app/crates/worker/src/crewhand.rs`, or into `app/crates/worker/src/harness.rs`, which decides the hooks and command tools of a worker.
 3. Does it react to a tool call or a message inside the loop of a worker? Then it is a hook or a command tool of crewhand: a `scratchcrew` command that the config names, as `scratchcrew sandbox call`, `scratchcrew hook after-tool` and `scratchcrew ask` are. crewhand keeps no copy of the rule.
 4. Does it only start a process, set a variable, make a folder or pass a file? Then it is shell. It is one line or a few, and it calls `scratchcrew` for the rest.
 
-Then search for an existing home. Search for the key words of the rule in `app/src`, `worker` and `docs`: field names, file names, variable names and constants. If the rule exists, call it. If it exists twice, remove the second copy first. Then make your change once.
+Then search for an existing home. Search for the key words of the rule in `app`, `worker` and `docs`: field names, file names, variable names and constants. If the rule exists, call it. If it exists twice, remove the second copy first. Then make your change once.
 
 ## 2. Move logic out of shell or Python
 

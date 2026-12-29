@@ -40,14 +40,12 @@ impl Silent {
     /// so it leaves out each server of the same host.
     pub(super) fn options_of_maven(&self, asked: &BTreeSet<String>) -> Vec<String> {
         let silent: BTreeSet<&str> = self.servers().map(host_of).collect();
-        let hosts: BTreeSet<&str> = asked.iter().map(|server| host_of(server)).filter(|host| !silent.contains(host)).collect();
-        vec!["-o".into(), "-Daether.offline.protocols=file".into(), format!("-Daether.offline.hosts={}", Vec::from_iter(hosts).join(","))]
+        only_from(asked.iter().map(|server| host_of(server)).filter(|host| !silent.contains(host)).collect())
     }
 
-    /// The options for a Maven that also asks the servers that only refused a file. None if there is none of them.
-    pub(super) fn options_with_refusing(&self, asked: &BTreeSet<String>) -> Option<Vec<String>> {
-        let silent = Silent(self.0.iter().filter(|(_, problem)| !problem.is_refusal).map(|(server, problem)| (server.clone(), problem.clone())).collect());
-        (silent.0.len() < self.0.len()).then(|| if silent.0.is_empty() { Vec::new() } else { silent.options_of_maven(asked) })
+    /// True if this server gave an answer, but not a file that it was asked for. So it can give others.
+    pub(super) fn has_refused(&self, address: &str) -> bool {
+        server_of(address).and_then(|server| self.0.get(&server)).is_some_and(|problem| problem.is_refusal)
     }
 
     /// Adds the servers that the output of a build names. True if one of them is new.
@@ -97,7 +95,12 @@ fn is_refusal(cause: &str) -> bool {
     STATUS.is_match(cause)
 }
 
-fn host_of(server: &str) -> &str {
+/// The options for a Maven that asks only these hosts.
+pub(super) fn only_from(hosts: BTreeSet<&str>) -> Vec<String> {
+    vec!["-o".into(), "-Daether.offline.protocols=file".into(), format!("-Daether.offline.hosts={}", Vec::from_iter(hosts).join(","))]
+}
+
+pub(super) fn host_of(server: &str) -> &str {
     server.rsplit_once(':').map_or(server, |(host, _)| host)
 }
 
@@ -171,8 +174,7 @@ mod tests {
     }
 
     #[test]
-    fn a_server_that_refused_one_file_is_asked_for_others_and_a_silent_one_is_not() {
-        let asked = ["corp.example:443", "gone.example:443"].map(String::from).into();
+    fn a_status_is_a_refusal_and_a_server_without_an_answer_is_none() {
         for (cause, refuses) in [
             ("status code: 401, reason phrase: Unauthorized (401)", true),
             ("HTTP Status: 500", true),
@@ -184,10 +186,8 @@ mod tests {
         ] {
             let mut silent = Silent::default();
             silent.add("corp (https://corp.example)", "https://corp.example/m2", cause);
-            assert_eq!(silent.options_with_refusing(&asked), refuses.then(Vec::new), "{cause}");
-            silent.add("gone (https://gone.example)", "https://gone.example/m2", "refused");
-            let hosts = silent.options_with_refusing(&asked).map(|options| options.last().unwrap().clone());
-            assert_eq!(hosts, refuses.then(|| "-Daether.offline.hosts=corp.example".to_string()), "{cause}");
+            assert_eq!(silent.has_refused("https://corp.example/m2/a.jar"), refuses, "{cause}");
+            assert!(!silent.has_refused("https://corp.example:8443/m2") && !silent.has_refused("https://other.example"));
         }
     }
 }

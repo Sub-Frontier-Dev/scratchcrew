@@ -8,10 +8,11 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::archives::Archives;
 use super::filled::filled;
 use super::java::{self, Java};
 use super::silent::{self, Silent};
-use super::{Tool, archives, build_files, catalog, content, maven, safe, toolchain};
+use super::{Tool, build_files, catalog, content, maven, safe, toolchain};
 use crate::last_build::{Mark, Watch};
 use crate::{Place, build_failure, files, set, tool, xml};
 use scratchcrew_index::index::source::servers_only;
@@ -504,7 +505,7 @@ fn said_by_maven(lines: &[String], at: &Coordinate) -> String {
 
 const NO_PROJECT: &str = "<project><modelVersion>4.0.0</modelVersion><groupId>scratchcrew</groupId><artifactId>none</artifactId><version>1</version></project>";
 
-pub(super) fn hosts(repositories: &maven::Sources) -> BTreeSet<String> {
+fn hosts(repositories: &maven::Sources) -> BTreeSet<String> {
     repositories.addresses().filter_map(silent::server_of).collect()
 }
 
@@ -559,7 +560,7 @@ fn call_of_maven(place: &Place, web: &[String], first: &[&str], repository: &str
 /// The libraries of a Maven build and their archives. No call needs a module of the project that
 /// a build made before: the tree and the sources come from the pom files alone.
 fn maven(runner: &Runner, place: &Place, offline: bool) -> Result<Build> {
-    let tree = place.state.join("tree.json");
+    let (tree, archives) = (place.state.join("tree.json"), Archives::start(&place.state)?);
     // Maven gets the repository that the provider reads. Its own choice can be another one: a
     // settings file can name one, and a Maven before 3.9 does not read MAVEN_ARGS.
     let store = maven::store()?;
@@ -592,9 +593,8 @@ fn maven(runner: &Runner, place: &Place, offline: bool) -> Result<Build> {
     let lines = tool::lines(&done);
     let repositories = repositories(&web, &[])?;
     let again = |web: &[String], pom: &str| runner.run(&call(web, &["--fail-never"], "resolve", &["-f", pom])).map(drop);
-    // A library whose pom file is missing is one that the server refused.
-    let wanted = lost().into_iter().filter(|at| file(at, ".pom").is_some()).collect();
-    archives::get(&place.state, &silent, &repositories, wanted, again)?;
+    let with_pom = lost().into_iter().filter_map(|at| Some((at.clone(), file(&at, ".pom")?))).collect::<Vec<_>>();
+    archives.get(runner.folder, &silent, &repositories, &with_pom, again)?;
     let lost = lost();
     let of = |(at, told): (&Coordinate, &Told)| Artifact {
         direct: told.direct,

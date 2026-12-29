@@ -72,6 +72,16 @@ impl Sources {
         notes.lines().filter_map(|line| line.strip_prefix(&start)?.strip_suffix('=')).any(|key| self.is_public(key))
     }
 
+    /// The repository of this build that gave a file of the local repository, by its name and address. None if the
+    /// notes name no such one, or if this build has several addresses under the name.
+    pub(super) fn giver(&self, file: &Path) -> Option<(&str, &str)> {
+        let notes = files::text(&file.with_file_name("_remote.repositories")).ok()?;
+        let start = format!("{}>", files::name(file));
+        let keys: Vec<&str> = notes.lines().filter_map(|line| line.strip_prefix(&start)?.strip_suffix('=')).collect();
+        let is_only = |name: &str, url: &str| self.named().all(|(other, address)| other != name || address == url);
+        self.named().find(|(name, url)| keys.iter().any(|key| (key == name && is_only(name, url)) || *key == format!("{name}-{}", exact::hash(url))))
+    }
+
     fn is_public(&self, key: &str) -> bool {
         let is_hashed = |(name, url): &(String, String)| is_public_repository(url) && key == format!("{name}-{}", exact::hash(url));
         let mut same = self.0.iter().filter(|(name, _)| name == key).peekable();

@@ -1,24 +1,86 @@
 //! The archives of a server that refused one file. Maven then stops before it gets any archive, and a run without
-//! that server gets none of its archives. So one more call asks for the archives alone.
+//! that server gets none of its archives. So one more call asks for the archives alone. It asks each library only of
+//! the server that gave its pom file, so no server gets a name that it did not know.
 
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use super::build::{Coordinate, hosts};
+use super::build::Coordinate;
 use super::maven::Sources;
-use super::silent::Silent;
+use super::silent::{Silent, host_of, only_from, server_of};
 
-/// The folder of the pom files below the state folder of the provider.
-const FOLDER: &str = "archives";
+const START: &str = "<project><modelVersion>4.0.0</modelVersion><groupId>scratchcrew</groupId><version>1</version>";
+
+/// The folder of the pom files. An address in them can hold a login, and Maven finds that login nowhere else.
+pub(super) struct Archives(PathBuf);
+
+impl Archives {
+    /// Removes what a call left that did not end.
+    pub(super) fn start(state: &Path) -> Result<Archives> {
+        let archives = Archives(state.join("archives"));
+        archives.clear()?;
+        Ok(archives)
+    }
+
+    fn clear(&self) -> Result<()> {
+        match std::fs::remove_dir_all(&self.0) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e).with_context(|| format!("cannot remove {}", self.0.display())),
+            _ => Ok(()),
+        }
+    }
+
+    /// Calls `run` with the options for the web and with a pom file for the `lost` libraries whose pom file came from
+    /// a server that refused another file. `pom_of` gives that file. Without such a library it calls nothing.
+    pub(super) fn get(
+        &self,
+        project: &Path,
+        silent: &Silent,
+        repositories: &Sources,
+        lost: &[(Coordinate, PathBuf)],
+        run: impl FnOnce(&[String], &str) -> Result<()>,
+    ) -> Result<()> {
+        let of = |(at, pom): &(Coordinate, PathBuf)| Some((at.clone(), repositories.giver(pom).filter(|(_, address)| silent.has_refused(address))?));
+        let wanted: Vec<(Coordinate, (&str, &str))> = lost.iter().filter_map(of).collect();
+        if wanted.is_empty() || has_own_options(project) {
+            return Ok(());
+        }
+        let servers: BTreeSet<String> = wanted.iter().filter_map(|(_, (_, address))| server_of(address)).collect();
+        let done = self.write(&wanted).and_then(|pom| run(&only_from(servers.iter().map(|server| host_of(server)).collect()), &pom.display().to_string()));
+        self.clear()?;
+        done
+    }
+
+    /// A pom file of its own for each library, as Maven gives up on all libraries of a project if it cannot read one.
+    fn write(&self, wanted: &[(Coordinate, (&str, &str))]) -> Result<PathBuf> {
+        std::fs::DirBuilder::new().mode(0o700).create(&self.0).with_context(|| format!("cannot make the folder {}", self.0.display()))?;
+        let mut modules = String::new();
+        for (number, (at, server)) in wanted.iter().enumerate() {
+            std::fs::write(self.0.join(format!("{number}.xml")), pom(number, at, *server)).context("cannot write a pom file")?;
+            modules += &format!("<module>{number}.xml</module>");
+        }
+        let file = self.0.join("pom.xml");
+        std::fs::write(&file, format!("{START}<artifactId>all</artifactId><packaging>pom</packaging><modules>{modules}</modules></project>")).context("cannot write a pom file")?;
+        Ok(file)
+    }
+}
+
+/// Maven reads the options of a project, such as its settings file, only for a pom file inside it. Without them the call
+/// could ask another server, so there is no call. The wrapper alone is no option.
+fn has_own_options(project: &Path) -> bool {
+    project.ancestors().any(|folder| match std::fs::read_dir(folder.join(".mvn")) {
+        Ok(mut entries) => entries.any(|entry| entry.map_or(true, |entry| entry.file_name() != "wrapper")),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    })
+}
 
 fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// A pom file of its own for each library, as Maven gives up on all libraries of a project if it cannot read one.
-fn pom(repositories: &str, number: usize, at: &Coordinate) -> String {
+fn pom(number: usize, at: &Coordinate, (name, address): (&str, &str)) -> String {
     let [group, artifact, version] = [&at.group, &at.artifact, &at.version].map(|part| escaped(part));
     let of = |classifier: &str| {
         format!(
@@ -27,31 +89,11 @@ fn pom(repositories: &str, number: usize, at: &Coordinate) -> String {
         )
     };
     let dependencies = of("") + &of("<classifier>sources</classifier>");
-    format!(
-        "<project><modelVersion>4.0.0</modelVersion><groupId>scratchcrew</groupId><artifactId>a{number}</artifactId><version>1</version>\
-        <repositories>{repositories}</repositories><dependencies>{dependencies}</dependencies></project>"
-    )
-}
-
-/// If a server refused a file, calls `run` with the options for the web and with a pom file whose modules need only
-/// these libraries. An address of a repository can hold a login,
-/// so the files go away afterwards.
-pub(super) fn get(state: &Path, silent: &Silent, repositories: &Sources, wanted: Vec<Coordinate>, run: impl FnOnce(&[String], &str) -> Result<()>) -> Result<()> {
-    let Some(web) = silent.options_with_refusing(&hosts(repositories)).filter(|_| !wanted.is_empty()) else { return Ok(()) };
-    let by_name: BTreeMap<&str, &str> = repositories.named().collect();
-    let repositories: String = by_name.iter().map(|(name, address)| format!("<repository><id>{}</id><url>{}</url></repository>", escaped(name), escaped(address))).collect();
-    let folder = state.join(FOLDER);
-    let write = || -> Result<()> {
-        std::fs::create_dir_all(&folder)?;
-        let mut modules = String::new();
-        for (number, at) in wanted.iter().enumerate() {
-            std::fs::write(folder.join(format!("{number}.xml")), pom(&repositories, number, at))?;
-            modules += &format!("<module>{number}.xml</module>");
-        }
-        let all = "<project><modelVersion>4.0.0</modelVersion><groupId>scratchcrew</groupId><artifactId>all</artifactId><version>1</version>";
-        Ok(std::fs::write(folder.join("pom.xml"), format!("{all}<packaging>pom</packaging><modules>{modules}</modules></project>"))?)
-    };
-    let done = write().and_then(|()| run(&web, &folder.join("pom.xml").display().to_string()));
-    std::fs::remove_dir_all(&folder).with_context(|| format!("cannot remove {}", folder.display()))?;
-    done
+    let mut repositories = format!("<repository><id>{}</id><url>{}</url></repository>", escaped(name), escaped(address));
+    // Each project has Maven Central if it does not turn it off.
+    if name != "central" {
+        let off = "<enabled>false</enabled>";
+        repositories += &format!("<repository><id>central</id><url>https://repo.maven.apache.org/maven2</url><releases>{off}</releases><snapshots>{off}</snapshots></repository>");
+    }
+    format!("{START}<artifactId>a{number}</artifactId><repositories>{repositories}</repositories><dependencies>{dependencies}</dependencies></project>")
 }

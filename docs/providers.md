@@ -83,14 +83,14 @@ The standard library of Ruby comes in two parts:
 
 C and C++ have no registry and no lock file that all projects share. So the `c` provider reads what a build leaves behind.
 
-A project counts as C or C++ if it has code in one of the two languages and a build file of CMake, Meson, Conan, vcpkg, autotools, xmake or premake, or the compile database `compile_commands.json`. A `Makefile`, an `SConstruct` and a project file of qmake count only if they name a C or C++ file or a C compiler, because other languages use such files too.
+A project counts as C or C++ if it has code in one of the two languages and a build file of CMake, Meson, Conan, vcpkg, autotools, xmake or premake, or the compile database `compile_commands.json`. A `Makefile`, an `SConstruct` and a project file of qmake count only if they name a C or C++ file or a C compiler, because other languages use such files too. Bazel is not supported. See [Bazel](#bazel).
 
 The provider gives these libraries:
 
 - **The standard library.** The provider asks the compiler where it looks for headers. The entry `std` holds the headers of the compiler, of its C++ library and of the C library.
 - **Downloaded libraries, with their sources.** CMake downloads them with FetchContent or [CPM](https://github.com/cpm-cmake/CPM.cmake), and Meson with its wrap files. The name is `owner/name` of the repository, such as `fmtlib/fmt`. The short name `fmt` works too.
 - **Packages of Conan 2 and vcpkg.** A build of the index gets their sources. See [Conan and vcpkg](#conan-and-vcpkg).
-- **System libraries, with their headers only.** The provider lists a library if the code of the project includes one of its headers.
+- **System libraries, with their headers only.** The provider lists a library if the code of the project includes one of its headers. Most of these headers only declare their functions, so a function has no entry of its own in the code graph. A lookup names the header, and a text search in it shows the declaration. See the [limits of the code index](code-index.md#limits).
 
 The compile database `compile_commands.json` names the compiler of the project and its folders of headers. Meson writes it into the build folder, and CMake does so with the setting `CMAKE_EXPORT_COMPILE_COMMANDS`. For a project with a plain Makefile, a tool such as [Bear](https://github.com/rizsotto/Bear) can write it. The provider takes the newest one in the project. Without one, it takes the compiler of the variable `CXX` or `CC`, else the usual one on `PATH`. A compiler that is not on this computer gives an entry without sources. The provider never uses another one in its place.
 
@@ -123,6 +123,16 @@ If you have a Conan folder with a profile, the provider takes its settings, its 
 In the sandbox of a worker, your Conan folder is hidden. There, each work tree has a Conan folder of its own, and it can only get packages from the public server. A package that the lock file fixes comes from the build of the index that you started.
 
 If a package is not built on this computer, CMake cannot use it. The provider then lets CMake go on without the packages, so that the other downloads of the project still come. If CMake fails before the end of the build files, the entry `dependencies` names the reason and the command that builds the packages.
+
+### Bazel
+
+The provider does not know the build tool [Bazel](https://bazel.build). It does not read `MODULE.bazel`, `WORKSPACE` or `BUILD` files, and it does not run Bazel. If a project has only the build files of Bazel, the provider lists no libraries for it, also not the standard library. The code of the project itself is still in the index.
+
+These ways work in its place:
+
+- If the project has a compile database `compile_commands.json`, the provider lists the standard library and the system libraries that the code includes. Bazel does not write this file itself, but there are separate tools that make it from a Bazel project.
+- An agent can index the source repository of a library with the tool `code_index`. It sets `source` to the address and the tag, such as `https://github.com/fmtlib/fmt@11.0.2`. The files of Bazel usually name the version. By hand, `scratchcrew index --source` does the same.
+- An agent can search the text of the files that Bazel downloaded, if they are in a folder that it can read.
 
 ## Libraries in the image of a build
 

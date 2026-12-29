@@ -13,7 +13,7 @@ use super::one_library::{self, Job};
 use super::provider::Library;
 use super::related::{Related, is_of, running};
 use super::search::{Holders, Search};
-use super::{Catalog, Indexer, read_json, short};
+use super::{Catalog, Indexer, entry_of, read_json, short};
 
 const LOOK_AGAIN: Duration = Duration::from_millis(250);
 
@@ -78,7 +78,8 @@ impl Indexer {
             }
             // An earlier lookup can have tried a library, and its index failed.
             let failed = |library: &Library| catalog.related.iter().any(|entry| entry.note.is_some() && is_of(entry, library));
-            let others: Vec<Library> = known.iter().flatten().filter(|library| !gained.seen.contains(&library.project()) && !failed(library)).cloned().collect();
+            let others: Vec<Library> =
+                known.iter().flatten().filter(|library| entry_of(library).note.is_none() && !gained.seen.contains(&library.project()) && !failed(library)).cloned().collect();
             let place = tree.clone();
             let found = in_thread(&mut search, move |search| search.others(others, &place)).await;
             let is_there = self.index_now(catalog, (lister, tree), found.libraries, name, &mut gained).await;

@@ -13,55 +13,130 @@ use super::{copy, word};
 const MOST_READ: u64 = 64 * 1024 * 1024;
 
 /// What the files of a library say about a name.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Found {
-    /// It has a type of this name, or a line that declares the name.
-    pub is_declared: bool,
-    /// How often its files have the name.
-    pub places: usize,
-    /// The look saw all files, so a name without a place is not there.
-    pub is_whole: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Look {
+    /// `is_declared`: it has a type of this name, or a line that declares the name. `places`: how often it has the name.
+    Holds {
+        is_declared: bool,
+        places: usize,
+    },
+    Lacks,
+    /// The look did not see all of its code, such as one that the provider still downloads. So it can have the name.
+    Unknown,
 }
 
 /// Looks for the name in the files that the index would take from a library. In an archive, a type is in a file of its
 /// own name in some languages. A library of .NET has a table of its types. To count the places in an archive takes
 /// long, so only `with_archives` does it.
-pub(super) fn look(library: &Library, tree: &Path, name: &str, with_archives: bool) -> Found {
-    let files: Vec<PathBuf> = files(library).into_iter().map(|file| tree.join(file)).collect();
-    let mut found = Found { is_whole: !files.is_empty() && files.iter().all(|file| file.exists() && !closed_folders::is_closed(file)), ..Found::default() };
+pub(super) fn look(library: &Library, tree: &Path, name: &str, with_archives: bool) -> Look {
+    look_up_to(MOST_READ, library, tree, name, with_archives)
+}
+
+fn look_up_to(most: u64, library: &Library, tree: &Path, name: &str, with_archives: bool) -> Look {
     if name.is_empty() {
-        return found;
+        return Look::Lacks;
     }
-    let mut left = MOST_READ;
+    let files: Vec<PathBuf> = files(library).into_iter().map(|file| tree.join(file)).collect();
+    let mut seen = Seen { is_declared: false, places: 0, is_whole: !files.is_empty(), left: most };
     for file in &files {
-        if file.is_dir() {
-            in_folder(library, file, name, &mut left, &mut found);
-        } else if file.is_file() {
-            let is_archived = in_archive(library, file, name);
-            found.is_declared |= is_archived.unwrap_or_else(|| in_file(file, name));
-            if with_archives {
-                found.places += in_entries(library, file, name).unwrap_or_else(|| count(&read(file), name));
+        if closed_folders::is_closed(file) {
+            seen.is_whole = false;
+        } else if file.is_dir() {
+            seen.folder(library, file, name);
+        } else {
+            seen.file(library, file, name, with_archives);
+        }
+    }
+    match seen {
+        Seen { is_declared: true, places, .. } => Look::Holds { is_declared: true, places },
+        Seen { is_whole: false, .. } => Look::Unknown,
+        Seen { places: 0, .. } => Look::Lacks,
+        Seen { places, .. } => Look::Holds { is_declared: false, places },
+    }
+}
+
+/// What a look saw until now.
+struct Seen {
+    is_declared: bool,
+    places: usize,
+    /// False once something could not be read.
+    is_whole: bool,
+    /// The bytes that it may still read.
+    left: u64,
+}
+
+impl Seen {
+    fn read(&mut self, from: std::io::Result<impl std::io::Read>) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        // One more byte tells a file that ends here from a longer one.
+        let read = from.and_then(|from| std::io::Read::read_to_end(&mut std::io::Read::take(from, self.left + 1), &mut bytes));
+        let size = bytes.len() as u64;
+        self.is_whole &= read.is_ok() && size <= self.left;
+        self.left = self.left.saturating_sub(size);
+        bytes
+    }
+
+    fn folder(&mut self, library: &Library, folder: &Path, name: &str) {
+        for file in copy::files_of(library, folder) {
+            let bytes = self.read(std::fs::File::open(&file));
+            let places = count(&bytes, name);
+            self.places += places;
+            self.is_declared |= places > 0 && word::declares(&file, &String::from_utf8_lossy(&bytes), name);
+            if self.left == 0 && !self.is_whole {
+                return;
             }
         }
     }
-    found.is_whole &= left > 0;
-    found
-}
 
-fn in_folder(library: &Library, folder: &Path, name: &str, left: &mut u64, found: &mut Found) {
-    for file in copy::files_of(library, folder) {
-        let bytes = read(&file);
-        *left = left.saturating_sub(bytes.len() as u64);
+    fn file(&mut self, library: &Library, file: &Path, name: &str, with_archives: bool) {
+        if let Some(zip) = std::fs::File::open(file).ok().and_then(|open| zip::ZipArchive::new(open).ok()) {
+            return self.archive(zip, library, name, with_archives);
+        }
+        let bytes = self.read(std::fs::File::open(file));
         let places = count(&bytes, name);
-        found.places += places;
-        found.is_declared |= places > 0 && word::declares(&file, &String::from_utf8_lossy(&bytes), name);
-        if *left == 0 {
-            return;
+        match dotnet_types(&bytes) {
+            Some(types) => {
+                self.is_declared |= types.contains(name);
+                self.places += places;
+            }
+            None => {
+                self.is_declared |= places > 0;
+                // A damaged archive, or one of another kind, hides its names.
+                self.is_whole &= !bytes.starts_with(b"PK") && std::str::from_utf8(&bytes).is_ok();
+            }
+        }
+    }
+
+    fn archive(&mut self, mut zip: zip::ZipArchive<std::fs::File>, library: &Library, name: &str, with_archives: bool) {
+        for entry in zip.file_names() {
+            let Ok(entry) = entry else {
+                self.is_whole = false;
+                continue;
+            };
+            let leaf = entry.rsplit('/').next().unwrap_or_default();
+            self.is_declared |= has_code(library, leaf) && leaf.split_once('.').is_some_and(|(stem, _)| stem == name);
+        }
+        for at in 0..if with_archives { zip.len() } else { 0 } {
+            let Ok(entry) = zip.by_index(at) else {
+                self.is_whole = false;
+                continue;
+            };
+            let is_code = entry.name().is_ok_and(|name| has_code(library, name.rsplit('/').next().unwrap_or_default()));
+            if entry.is_file() && is_code {
+                let bytes = self.read(Ok(entry));
+                self.places += count(&bytes, name);
+            }
         }
     }
 }
 
-/// A provider names one file or folder, or a list of files in JSON.
+/// True for a file of an archive that the index would take.
+fn has_code(library: &Library, leaf: &str) -> bool {
+    leaf.ends_with(".class") || copy::wanted_name(library, leaf)
+}
+
+/// A provider names one file or folder, or a list of files in JSON. Another key names no file, and only the provider can
+/// read it.
 fn files(library: &Library) -> Vec<PathBuf> {
     match (&library.source, &library.fetch) {
         (Some(source), _) => vec![source.clone()],
@@ -70,51 +145,11 @@ fn files(library: &Library) -> Vec<PathBuf> {
     }
 }
 
-/// Whether an archive has a file of this name with code, or None for a file that is no archive.
-fn in_archive(library: &Library, file: &Path, name: &str) -> Option<bool> {
-    let zip = zip::ZipArchive::new(std::fs::File::open(file).ok()?).ok()?;
-    let is_type = |leaf: &str| leaf.split_once('.').is_some_and(|(stem, _)| stem == name) && (leaf.ends_with(".class") || copy::wanted_name(library, leaf));
-    Some(zip.file_names().filter_map(Result::ok).any(|entry| entry.rsplit('/').next().is_some_and(is_type)))
-}
-
-fn read(file: &Path) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    let read = std::fs::File::open(file).and_then(|open| std::io::Read::read_to_end(&mut std::io::Read::take(open, MOST_READ), &mut bytes));
-    if read.is_err() { Vec::new() } else { bytes }
-}
-
-fn in_file(file: &Path, name: &str) -> bool {
-    let bytes = read(file);
-    match dotnet_types(&bytes) {
-        Some(types) => types.contains(name),
-        None => count(&bytes, name) > 0,
-    }
-}
-
 /// How often the text has the name as a whole word: no letter, digit or `_` right before or after it.
 fn count(text: &[u8], name: &str) -> usize {
     let word = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
     let is_whole = |at: usize| !word(at.checked_sub(1).and_then(|before| text.get(before))) && !word(text.get(at + name.len()));
     memchr::memmem::find_iter(text, name).filter(|at| is_whole(*at)).count()
-}
-
-/// How often the files with code in an archive have the name, or None for a file that is no archive.
-fn in_entries(library: &Library, file: &Path, name: &str) -> Option<usize> {
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(file).ok()?).ok()?;
-    let (mut left, mut total) = (MOST_READ, 0);
-    for at in 0..zip.len() {
-        let Ok(entry) = zip.by_index(at) else { continue };
-        let Ok(leaf) = entry.name().map(|name| name.rsplit('/').next().unwrap_or_default().to_string()) else { continue };
-        if !entry.is_file() || !(leaf.ends_with(".class") || copy::wanted_name(library, &leaf)) {
-            continue;
-        }
-        let mut bytes = Vec::new();
-        if std::io::Read::read_to_end(&mut std::io::Read::take(entry, left), &mut bytes).is_ok() {
-            left = left.saturating_sub(bytes.len() as u64);
-            total += count(&bytes, name);
-        }
-    }
-    Some(total)
 }
 
 /// The types that a compiled file of .NET defines, or None for another file. The standard ECMA-335 gives the form of
@@ -177,7 +212,7 @@ mod tests {
     use scratchcrew_testing::Folder;
 
     fn has_type(library: &Library, name: &str) -> bool {
-        look(library, Path::new(""), name, false).is_declared
+        matches!(look(library, Path::new(""), name, false), Look::Holds { is_declared: true, .. })
     }
 
     /// The tables of a file of .NET that defines these types and uses these other ones.
@@ -243,10 +278,10 @@ mod tests {
         dir.file("lib/b.txt", "find_by\ndef left_out");
         dir.file("lib/c.md", "def told");
         let library = Library { source: Some("lib".into()), include: vec![".x".into(), ".md".into()], ..Library::default() };
-        let of = |name: &str| {
-            let found = look(&library, &dir.0, name, false);
-            assert!(found.is_whole, "{name}");
-            (found.is_declared, found.places)
+        let of = |name: &str| match look(&library, &dir.0, name, false) {
+            Look::Holds { is_declared, places } => (is_declared, places),
+            Look::Lacks => (false, 0),
+            Look::Unknown => panic!("{name}"),
         };
         assert_eq!((of("find_by"), of("call_it"), of("told")), ((true, 2), (false, 1), (false, 1)));
         assert_eq!((of("find"), of("left_out"), of("")), ((false, 0), (false, 0), (false, 0)));
@@ -272,8 +307,7 @@ mod tests {
             for name in declared {
                 assert!(has_type(&library, name), "{file}: {name}");
             }
-            let found = look(&library, &dir.0, used, false);
-            assert_eq!((found.is_declared, found.places), (false, 1), "{file}: {used}");
+            assert_eq!(look(&library, &dir.0, used, false), Look::Holds { is_declared: false, places: 1 }, "{file}: {used}");
         }
     }
 
@@ -281,7 +315,27 @@ mod tests {
     fn a_library_without_its_files_proves_nothing() {
         let dir = Folder::new("scratchcrew-types");
         for library in [Library::default(), Library { source: Some(dir.join("gone")), ..Library::default() }] {
-            assert_eq!(look(&library, &dir.0, "name", true), Found::default());
+            assert_eq!(look(&library, &dir.0, "name", true), Look::Unknown);
+        }
+    }
+
+    #[test]
+    fn a_library_that_the_look_cannot_read_whole_can_have_the_name() {
+        let dir = Folder::new("scratchcrew-types");
+        dir.file("code/a.x", "class Other");
+        dir.file("text.x", "class Other");
+        dir.file("broken.jar", "PK\u{3}\u{4} class Other");
+        std::fs::write(dir.join("packed.tgz"), [0x1f, 0x8b, 8, 0, 0xff, 0xfe]).unwrap();
+        let fetch = |key: &str| Library { fetch: Some(key.into()), ..Library::default() };
+        let code = Library { source: Some(dir.join("code")), include: vec![".x".into()], ..Library::default() };
+        for with_archives in [false, true] {
+            let seen = |library: &Library, most: u64| look_up_to(most, library, &dir.0, "Deep", with_archives);
+            for key in [r#"{"archive":"/cache/deep.zip"}"#, "deep@1.0", "[]", "broken.jar", "packed.tgz", r#"["text.x","gone.x"]"#] {
+                assert_eq!(seen(&fetch(key), MOST_READ), Look::Unknown, "{key}");
+            }
+            for library in [&code, &fetch("text.x"), &fetch(r#"["text.x"]"#)] {
+                assert_eq!((seen(library, 11), seen(library, 10)), (Look::Lacks, Look::Unknown), "the text has 11 bytes");
+            }
         }
     }
 }

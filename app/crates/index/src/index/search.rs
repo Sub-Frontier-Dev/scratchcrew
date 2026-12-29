@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::provider::Library;
-use super::types_in::look;
+use super::types_in::{Look, look};
 use super::{hash, names, read_json, write_json};
 use scratchcrew_base::flock::{self, Held};
 
@@ -22,7 +22,7 @@ const LONGEST: Duration = Duration::from_secs(3);
 /// How many names the file of the absent ones keeps.
 const MOST_NAMES: usize = 100;
 /// Another number makes the answers of older programs invalid. It goes up when `look` finds other names.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// The names that lookups did not find, each with the hashes of the libraries that do not have it.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -39,6 +39,15 @@ struct Missing {
     /// The libraries whose files do not have the name at all.
     without_place: BTreeSet<u64>,
     without_declaration: BTreeSet<u64>,
+}
+
+/// How well a library fits the name, the best one first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Declares(Reverse<usize>),
+    Uses(Reverse<usize>),
+    /// The search cannot look into it, so only the index can tell.
+    Unknown,
 }
 
 /// The search for one name.
@@ -76,7 +85,7 @@ impl Search {
         self.owners.iter().filter(|owner| of_library.contains(&owner.as_str())).count()
     }
 
-    /// The libraries that a job indexes later and that have the name, with those first that declare it.
+    /// The libraries that a job indexes later and that can have the name, with those first that declare it.
     pub(super) fn waiting(&mut self, libraries: Vec<Library>, tree: &Path) -> Holders {
         let mut found = Vec::new();
         for library in libraries {
@@ -84,16 +93,22 @@ impl Search {
             if self.missing.without_place.contains(&known) {
                 continue;
             }
-            let seen = look(&library, tree, &self.name, true);
-            if seen.is_declared || seen.places > 0 {
-                found.push(((Reverse(self.named(&library)), Reverse(seen.is_declared), Reverse(seen.places)), library));
-            } else if seen.is_whole && !library.of_tree {
-                self.missing.without_place.insert(known);
-            }
+            let rank = match look(&library, tree, &self.name, true) {
+                Look::Holds { is_declared: true, places } => Rank::Declares(Reverse(places)),
+                Look::Holds { is_declared: false, places } => Rank::Uses(Reverse(places)),
+                Look::Unknown => Rank::Unknown,
+                Look::Lacks => {
+                    if !library.of_tree {
+                        self.missing.without_place.insert(known);
+                    }
+                    continue;
+                }
+            };
+            found.push(((Reverse(self.named(&library)), rank), library));
         }
         // A library that only uses the name does not help if another one declares it.
-        if found.iter().any(|((_, declared, _), _)| declared.0) {
-            found.retain(|((_, declared, _), _)| declared.0);
+        if found.iter().any(|((_, rank), _)| matches!(rank, Rank::Declares(_))) {
+            found.retain(|((_, rank), _)| !matches!(rank, Rank::Uses(_)));
         }
         found.sort_by_key(|(order, _)| *order);
         let left = found.len().saturating_sub(MOST);
@@ -113,18 +128,25 @@ impl Search {
         });
         libraries.sort_by_key(|library| (Reverse(self.named(library)), !library.direct, library.near.is_none()));
         let mut holders = Holders { left: libraries.len(), ..Holders::default() };
+        let mut unknown = Vec::new();
         for library in libraries.drain(..) {
             if holders.libraries.len() == MOST || Instant::now() >= end {
                 break;
             }
             holders.left -= 1;
-            let seen = look(&library, tree, &self.name, false);
-            if seen.is_declared {
-                holders.libraries.push(library);
-            } else if seen.is_whole && !library.of_tree {
-                self.missing.without_declaration.insert(hash(library.project().as_bytes()));
+            match look(&library, tree, &self.name, false) {
+                Look::Holds { is_declared: true, .. } => holders.libraries.push(library),
+                Look::Unknown => unknown.push(library),
+                Look::Holds { .. } | Look::Lacks if library.of_tree => {}
+                Look::Holds { .. } | Look::Lacks => {
+                    self.missing.without_declaration.insert(hash(library.project().as_bytes()));
+                }
             }
         }
+        // Only the index can tell what these hold.
+        let room = if holders.libraries.is_empty() { MOST.min(unknown.len()) } else { 0 };
+        holders.left += unknown.len() - room;
+        holders.libraries.extend(unknown.into_iter().take(room));
         holders
     }
 
@@ -211,5 +233,21 @@ mod tests {
         assert_eq!((found.libraries.len(), found.left), (0, 2));
         search.keep();
         assert!(!dir.join("absent/list.json").exists(), "nothing is known about a library that nobody searched");
+    }
+
+    #[test]
+    fn a_library_that_the_search_cannot_look_into_is_never_left_out_unseen() {
+        let dir = Folder::new("scratchcrew-search");
+        let far = |name: &str| Library { ecosystem: "x".into(), name: name.into(), version: "1".into(), fetch: Some(r#"{"archive":"a.zip"}"#.into()), ..Library::default() };
+        let all = || vec![library(&dir, "lacks", "x"), far("one"), far("two"), far("three")];
+        let search = || Search::new(dir.join("absent/list.json"), "Name", "Name");
+        for found in [search().waiting(all(), &dir.0), search().others(all(), &dir.0)] {
+            assert_eq!((names(&found), found.left), (vec!["one", "two"], 1));
+        }
+        let with = || [all(), vec![library(&dir, "declares", "class Name")]].concat();
+        let found = search().waiting(with(), &dir.0);
+        assert_eq!((names(&found), found.left), (vec!["declares", "one"], 2));
+        let found = search().others(with(), &dir.0);
+        assert_eq!((names(&found), found.left), (vec!["declares"], 3));
     }
 }

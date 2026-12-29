@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 /// It prints the file `list` or `related` beside it. For each owner in its call it prints the file `used-NAME`
 /// in place of `related`. It waits with that while there is a file `slow`, and with the list of a build while there is
 /// a file `building`. It reads the folder `user` beside `answers`, which it does not find when it runs for workers. The
-/// key of a `fetch` is a file.
+/// key of a `fetch` is a file, or JSON with the file as its `archive`.
 const PROVIDER: &str = r#"#!/bin/sh
 here=$(dirname "$0")/../answers
 case "$1" in
@@ -26,7 +26,7 @@ related)
     [ ! -e "$here/used-$name" ] || cat "$here/used-$name"
   done ;;
 caches) (cd "$here/../user" 2>/dev/null && [ -z "$SCRATCHCREW_TMP" ] && pwd) ;;
-fetch) [ -z "$SCRATCHCREW_TMP" ] && cp "$2" "$3/" ;;
+fetch) [ -z "$SCRATCHCREW_TMP" ] && cp "$(printf '%s' "$2" | sed 's/^{"archive":"\(.*\)"}$/\1/')" "$3/" ;;
 esac
 "#;
 

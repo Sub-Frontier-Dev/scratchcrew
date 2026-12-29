@@ -274,6 +274,25 @@ async fn a_related_library_that_the_job_has_not_reached_is_indexed_for_the_looku
     }
 }
 
+/// The key of a library that is not downloaded says nothing about its code, and only its provider can read it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_related_library_that_the_search_cannot_look_into_is_indexed_or_named_as_open() {
+    let bed = Bed::with(&[]).await;
+    let far = |name: &str, code: &str| {
+        let file = bed.home.file(&format!("far/{name}/code.x"), code);
+        json!({"ecosystem": "x", "name": name, "version": "1", "near": "core", "fetch": json!({"archive": file}).to_string()})
+    };
+    let first = bed.library("first", "fn other()", json!({"near": "core"}));
+    bed.answer("related", &[first, far("deep", "class Deep"), far("more", "fn other()"), far("last", "fn other()")]);
+    let job = bed.job(&["first"]).await;
+    let said = bed.lookup(&bed.other(None), "Gone").await;
+    assert!(said.contains("1 more libraries can have the name Gone, and the index still gets them.") && !said.contains("name is wrong"), "{said}");
+    let said = bed.lookup(&bed.other(None), "Deep").await;
+    assert!(said.contains(FOUND) && !job.is_finished(), "{said}");
+    bed.release();
+    job.await.unwrap().unwrap();
+}
+
 /// The list for workers can lack a library that the user downloaded, or give a place that is not theirs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_server_finds_a_library_of_the_user_that_no_job_indexes() {

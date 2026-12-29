@@ -21,7 +21,7 @@ use anyhow::{Context, Result, bail};
 use self::project::{LOCK, Project, Runtime};
 use self::rocks::{Installed, Modules, Rockspec, Tree};
 use self::version::Dependency;
-use super::exact::{Exact, has_content, only_release};
+use super::exact::{Exact, has_content};
 use super::{Place, Provider, files, is_word, origin, tool};
 use scratchcrew_index::index::provider::{Library, Origin, without_mark as plain};
 
@@ -311,13 +311,14 @@ impl Provider for Lua {
                 return Ok(Some(library));
             }
         }
-        // The server has one file after another for a version in development, and each one has its mark.
-        if !version.is_some_and(version::moves_on) {
-            only_release(&name, asked)?;
-        }
+        // A rock can have a mark on the server too: its code can come from the address in its rockspec, and a
+        // version in development moves on. So `resolved` compares the mark with what the server gives.
         let lua = projects.iter().find_map(Project::runtime).map(|runtime| runtime.lua);
-        let version = site::version(&name, wanted.as_deref(), &needed, lua.as_deref())?;
-        site::get(at, &name, &version).map(Some)
+        let served = site::version(&name, wanted.as_deref(), &needed, lua.as_deref()).and_then(|version| site::get(at, &name, &version));
+        match asked {
+            Some(asked) => served.with_context(|| format!("no rock that is installed here is {name} {asked}")).map(Some),
+            None => served.map(Some),
+        }
     }
 
     /// Writes the signatures of the standard library.

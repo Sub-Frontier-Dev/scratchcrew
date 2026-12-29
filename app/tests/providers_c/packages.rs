@@ -167,6 +167,27 @@ fn a_port_of_the_project_has_the_content_of_its_work_tree_and_is_old_after_a_cha
     bed.root.file("three/more.cmake", "");
     let lines = bed.build_with("three", &environment);
     assert_eq!((&one(&lines, "fmt")["parts"], names(&lines).iter().any(|name| name.starts_with("dependencies"))), (&json!(["fmt.h"]), false), "{lines:?}");
+    // vcpkg ends without an error if a download of a port fails, also with other sources of the port already there.
+    let port = r#"#!/bin/sh
+for argument; do
+    case "$argument" in --x-buildtrees-root=*) trees=${argument#*=} ;; --only-binarycaching) exit 1 ;; esac
+done
+mkdir -p "$trees/fmt/src/11.clean" "$trees/zlib"
+echo "    fmt:x64-linux@11.0"
+echo "  * zlib:x64-linux@1.3"
+echo "  * vcpkg-cmake:x64-linux@2024-04-23"
+printf 'error: curl operation failed with response code 401.\nerror: https://a.example/a.zip\nCMake Error at scripts/cmake/vcpkg_download_distfile.cmake:134 (message):\n  scripts/cmake/x.cmake:1 (vcpkg_download_distfile)\n' > "$trees/fmt/stdout-x64-linux.log"
+printf 'hint: a name\n' > "$trees/zlib/git-init-x64-linux-err.log"
+printf 'fatal: the server is away\n' > "$trees/zlib/git-fetch-x64-linux-err.log"
+printf 'CMake Error at scripts/cmake/vcpkg_execute_required_process.cmake:127 (message):\n  ports/zlib/portfile.cmake:1 (vcpkg_from_git)\n' > "$trees/zlib/stdout-x64-linux.log"
+"#;
+    bed.script("vcpkg/vcpkg", port);
+    bed.root.file("four/main.cpp", "#include <fmt.h>\n");
+    bed.root.file("four/vcpkg.json", r#"{"dependencies": ["fmt"]}"#);
+    let lines = bed.build_with("four", &environment);
+    let why = |name: &str| one(&lines, name)["missing"].as_str().unwrap().to_string();
+    assert!(why("fmt").starts_with("a server asks for a login") && why("fmt").contains("https://a.example/a.zip"), "{lines:?}");
+    assert_eq!((why("zlib").as_str(), names(&lines).iter().any(|name| name.starts_with("vcpkg-cmake"))), ("fatal: the server is away", false));
     // Without vcpkg, the entry says so.
     bed.root.file("one/vcpkg.json", r#"{"dependencies": ["fmt", "zlib"]}"#);
     assert!(one(&bed.of_tree("one", true), "dependencies")["missing"].as_str().unwrap().contains("VCPKG_ROOT"));

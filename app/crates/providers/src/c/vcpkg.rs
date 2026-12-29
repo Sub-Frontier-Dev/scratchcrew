@@ -229,10 +229,28 @@ impl Vcpkg<'_> {
         }
     }
 
+    /// Why the sources of a port are not there or not complete. vcpkg ends without an error if only the downloads
+    /// were asked for, and the log of the port has the call that failed.
+    fn problem(&self, port: &Port) -> Option<String> {
+        static FAILED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)CMake Error.*\(z?_?vcpkg_(?:from|download|extract)_\w+\)").expect("the pattern is valid"));
+        const MARKS: [&str; 3] = ["fatal:", "error:", "CMake Error"];
+        let folder = self.part("buildtrees").join(&port.name);
+        let log = files::text(&folder.join(format!("stdout-{}.log", port.triplet))).ok()?;
+        if !FAILED.is_match(&log) {
+            return None;
+        }
+        // The programs that vcpkg starts write their errors into files of their own.
+        let of_programs = files::entries(&folder, |name| name.ends_with("-err.log")).into_iter().filter_map(|path| files::text(&path).ok());
+        let mut texts = of_programs.chain([log]).map(|text| text.lines().filter(|line| !line.trim().is_empty()).map(String::from).collect::<Vec<_>>());
+        let lines = texts.find(|lines| lines.iter().any(|line| MARKS.iter().any(|mark| line.contains(mark))))?;
+        Some(logins::told(&tool::reason(&lines, &MARKS, 2), "vcpkg install"))
+    }
+
     fn library(&self, port: Port, is_pinned: bool, tree: &Path) -> Option<Fetched> {
-        let source = self.source(&port);
+        let problem = self.problem(&port);
+        let source = self.source(&port).filter(|_| problem.is_none());
         // vcpkg has ports that only help to build others.
-        if source.is_none() && !port.direct {
+        if source.is_none() && problem.is_none() && !port.direct {
             return None;
         }
         // The folder of a port in a registry is one of vcpkg, and the version names its content.
@@ -241,7 +259,7 @@ impl Vcpkg<'_> {
         // The build can run in another folder than the one that the list is for.
         let inputs = overlay.iter().filter_map(|folder| Some(tree.join(folder.strip_prefix(self.run.folder).ok()?))).collect();
         Some(Fetched {
-            missing: source.is_none().then(|| "its port has no sources".into()),
+            missing: problem.or_else(|| source.is_none().then(|| "its port has no sources".into())),
             source: source.unwrap_or_default(),
             name: port.name,
             version: port.version,

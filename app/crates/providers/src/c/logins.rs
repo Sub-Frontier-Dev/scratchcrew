@@ -16,7 +16,8 @@ const PASSWORDS: &str = ".netrc";
 /// The other variables with a login, by the start of their names.
 const OF_PACKAGES: [&str; 4] = ["CONAN_LOGIN_", "CONAN_PASSWORD", "VCPKG_BINARY_SOURCES", "X_VCPKG_ASSET_SOURCES"];
 /// What a program prints if a server asks for a login, or if the address is one of SSH, which needs a key.
-const ASKED: [&str; 5] = ["terminal prompts disabled", "Authentication failed", "interactive mode disabled", "returned error: 401", "transport 'ssh' not allowed"];
+const ASKED: [&str; 6] =
+    ["terminal prompts disabled", "Authentication failed", "interactive mode disabled", "returned error: 401", "response code 401", "transport 'ssh' not allowed"];
 
 /// Takes the logins from `command`. `own` is the folder of the provider for the work tree.
 pub(super) fn remove(command: &mut Command, own: &Path) -> Result<()> {

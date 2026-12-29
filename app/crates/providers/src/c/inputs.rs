@@ -2,12 +2,13 @@
 //! build files, so nothing else tells that such a library changed when one of them did.
 
 use std::collections::BTreeSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use super::mentions::Files;
 use crate::content;
 use crate::files;
 
@@ -36,12 +37,11 @@ impl Inputs {
     /// The files of the project that commands name, such as `patch -i /project/a.patch`, and those that a
     /// script among them names.
     pub(super) fn named_in(tree: &Path, commands: &[String]) -> Inputs {
-        let start = format!("{}/", tree.display());
+        let (files, root) = (Files::of(tree), BTreeSet::from([tree.to_path_buf()]));
         let mut found = BTreeSet::new();
         for command in commands {
-            for (at, _) in command.match_indices(&start) {
-                let path = command.get(at..).unwrap_or_default().split([';', '"', '\'', '<', '>', '|', '&', ' ', '\n']).next().unwrap_or_default();
-                add(tree, &tree.join(path.trim_end_matches('/')), &mut found);
+            for path in files.with_full_path(command).union(&files.below(&root, command)) {
+                add(&files, tree, path, &mut found);
             }
         }
         Inputs::of(tree, found)
@@ -65,7 +65,10 @@ impl Inputs {
     /// The files of the project that a call in a build file names. `folders` are those of the build files.
     pub(super) fn named_by(tree: &Path, folders: &BTreeSet<PathBuf>, call: &str) -> Inputs {
         let mut found = BTreeSet::new();
-        add_named(tree, folders, call, &mut found);
+        let files = Files::of(tree);
+        for path in files.below(folders, call) {
+            add(&files, tree, &path, &mut found);
+        }
         Inputs::of(tree, found)
     }
 
@@ -90,24 +93,15 @@ impl Inputs {
 }
 
 /// Adds `path` and the files that it names, if it lies in the project.
-fn add(tree: &Path, path: &Path, found: &mut BTreeSet<PathBuf>) {
-    let is_inside = path.strip_prefix(tree).is_ok_and(|path| path.components().all(|part| matches!(part, Component::Normal(_))));
-    if !is_inside || path == tree || !path.exists() || !found.insert(path.to_path_buf()) || !path.is_file() {
+fn add(files: &Files, tree: &Path, path: &Path, found: &mut BTreeSet<PathBuf>) {
+    if path == tree || !found.insert(path.to_path_buf()) || !path.is_file() {
         return;
     }
     let is_script = !path.extension().is_some_and(|end| NO_SCRIPT.iter().any(|no_script| end == *no_script));
     if is_script && let Ok(text) = script(path) {
         let folders = path.parent().map(Path::to_path_buf).into_iter().chain([tree.to_path_buf()]).collect();
-        add_named(tree, &folders, &text, found);
-    }
-}
-
-/// Adds the files that `text` names by a path below one of the `folders`, often after a variable: `${DIR}/a.h`.
-fn add_named(tree: &Path, folders: &BTreeSet<PathBuf>, text: &str, found: &mut BTreeSet<PathBuf>) {
-    for word in text.split(|c: char| c.is_whitespace() || "\"'();=<>|&,".contains(c)).filter(|word| word.contains(['.', '/'])) {
-        let word = word.rsplit('}').next().unwrap_or(word).trim_start_matches("./").trim_matches('/');
-        for named in folders.iter().filter(|_| !word.is_empty()).map(|folder| folder.join(word)).filter(|path| path.is_file()) {
-            add(tree, &named, found);
+        for named in files.below(&folders, &text) {
+            add(files, tree, &named, found);
         }
     }
 }
@@ -129,7 +123,7 @@ mod tests {
     #[test]
     fn a_command_names_its_files_and_a_script_names_more() {
         let root = Folder::new("c-inputs");
-        let tree = &root.0;
+        let tree = &root.0.join("my [own] prö'ject");
         for (name, text) in [
             ("fixes/a.patch", "--- a/fixes/no.h\n"),
             ("fixes/no.h", ""),
@@ -138,8 +132,13 @@ mod tests {
             ("cmake/more.cmake", "include(fixes/run.cmake)\n"),
             ("third/z.zip", "PK"),
             ("whole/b.h", ""),
+            ("my fixes/it's [1] (ä).patch", ""),
+            ("my fixes/it's", ""),
+            ("my fixes/run it.sh", "patch -i '../third/my part.h'; . \"${HERE}/plain.sh\"\n"),
+            ("my fixes/plain.sh", ""),
+            ("third/my part.h", ""),
         ] {
-            root.file(name, text);
+            root.file(&format!("my [own] prö'ject/{name}"), text);
         }
         let at = tree.display();
         for (command, files) in [
@@ -149,6 +148,11 @@ mod tests {
             (format!("url(s)='{at}/third/z.zip'"), &["third/z.zip"]),
             (format!("command=cp;-r;{at}/whole/;."), &["whole"]),
             (format!("command=ls;{at}/;{at}/none.patch;{at}/../x;/etc/passwd"), &[]),
+            (format!("command=git;apply;{at}/my fixes/it's [1] (ä).patch;--quiet"), &["my fixes/it's [1] (ä).patch"]),
+            (format!("command=sh;-c;git apply {at}/my\\ fixes/it\\'s\\ \\[1\\]\\ \\(ä\\).patch"), &["my fixes/it's [1] (ä).patch"]),
+            (format!("command=sh;{at}/my fixes/run it.sh"), &["my fixes/plain.sh", "my fixes/run it.sh", "third/my part.h"]),
+            ("url(s)=third/z.zip".into(), &["third/z.zip"]),
+            ("command=git;apply;../x/fixes/a.patch.old;/usr/fixes/a.patch".into(), &[]),
             ("command=".into(), &[]),
         ] {
             assert_eq!(shown(&Inputs::named_in(tree, std::slice::from_ref(&command))), files, "{command}");

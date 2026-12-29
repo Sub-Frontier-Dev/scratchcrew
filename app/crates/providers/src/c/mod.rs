@@ -13,6 +13,7 @@ mod distribution;
 mod fetched;
 mod inputs;
 mod logins;
+mod mentions;
 mod names;
 mod packages;
 mod pkgconfig;

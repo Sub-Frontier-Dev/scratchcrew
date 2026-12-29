@@ -255,7 +255,7 @@ async fn the_first_message_lists_the_library_of_the_image_as_a_library_project()
             env!("CARGO_BIN_EXE_scratchcrew")
         ),
     );
-    std::fs::create_dir(setup.project.0.join(".git")).unwrap();
+    scratchcrew_testing::git(&setup.project.0, &["init", "-q"]).unwrap();
     let indexer = Arc::new(Indexer {
         providers: scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
         ..Indexer::plain(graph.program("graph", include_str!("data/graph.py")), cache.0.clone())
@@ -285,7 +285,7 @@ async fn a_read_that_fails_gives_the_same_note_as_a_crate_without_an_image() {
             env!("CARGO_BIN_EXE_scratchcrew")
         ),
     );
-    std::fs::create_dir(setup.project.0.join(".git")).unwrap();
+    scratchcrew_testing::git(&setup.project.0, &["init", "-q"]).unwrap();
     let indexer = Arc::new(Indexer {
         providers: scratchcrew_index::index::provider::Providers { built_in: Vec::new(), folders: vec![providers.0.clone()] },
         ..Indexer::plain(graph.program("graph", include_str!("data/graph.py")), cache.0.clone())

@@ -229,7 +229,23 @@ impl Provider for Jvm {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["*.gradle", "*.gradle.kts", "*.versions.toml", "gradle.properties", "*.lockfile", "pom.xml"]
+        &[
+            "*.gradle",
+            "*.gradle.kts",
+            "*.versions.toml",
+            "gradle.properties",
+            "*.lockfile",
+            "verification-metadata.xml",
+            // The code of a build can name libraries too.
+            "buildSrc/**/*.kt",
+            "buildSrc/**/*.java",
+            "buildSrc/**/*.groovy",
+            "build-logic/**/*.kt",
+            "build-logic/**/*.java",
+            "build-logic/**/*.groovy",
+            "pom.xml",
+            ".mvn/extensions.xml",
+        ]
     }
 
     fn reads(&self, tree: &Path) -> Result<Vec<PathBuf>> {
@@ -286,7 +302,6 @@ impl Provider for Jvm {
                     ..Default::default()
                 });
             }
-            add_unlisted(self, &mut found, catalog::named(&at.tree)?);
             return Ok(found);
         };
         let is_current = build.fits(&at.tree)?;
@@ -296,12 +311,11 @@ impl Provider for Jvm {
             found.push(built(&at.tree, library, library.direct || named.contains(&library.at), None)?);
         }
         let name_of = |at: &Coordinate| format!("{}:{}", at.group, at.artifact);
-        let mut unlisted: Vec<String> = build.modules.iter().map(name_of).collect();
-        if !is_current || !build.only_public {
-            unlisted.extend(build.managed.difference(&build.public_managed).map(name_of));
-            unlisted.extend(catalog::named(&at.tree)?);
+        let of_tool = build.modules.iter().chain(build.managed.difference(&build.public_managed));
+        add_unlisted(self, &mut found, false, of_tool.map(name_of));
+        if is_current && build.only_public {
+            add_unlisted(self, &mut found, true, catalog::named(&at.tree)?);
         }
-        add_unlisted(self, &mut found, unlisted);
         Ok(found)
     }
 

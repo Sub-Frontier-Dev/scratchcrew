@@ -24,7 +24,7 @@ impl Setup {
     fn new(version: &str) -> Setup {
         let folder = || Folder::new("scratchcrew-docs-test");
         let setup = Setup { repo: folder(), cache: folder(), settings: folder(), devdocs: folder(), graph: folder() };
-        std::fs::create_dir(setup.repo.0.join(".git")).unwrap();
+        scratchcrew_testing::git(&setup.repo.0, &["init", "-q"]).unwrap();
         setup.settings.file("scratchcrew.toml", "");
         setup.graph.program("graph", include_str!("data/graph.py"));
         setup.use_version(version);

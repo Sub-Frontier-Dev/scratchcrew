@@ -175,7 +175,7 @@ fn a_package_path_can_come_after_the_version() {
     // A path below a module can be another module, which the project does not have. The proxy learns its name
     // only if the module of the project is public.
     let answer = bed.call(0, &["resolve", "a.org/lib/other"]);
-    assert!(!answer.ok && answer.errors.contains("the registry was not asked for it"), "{}", answer.errors);
+    assert!(!answer.ok && answer.errors.contains("no public registry was asked for"), "{}", answer.errors);
     bed.home.file("mod/cache/download/sumdb/sum.golang.org/lookup/a.org/lib@v1.0.0", "");
     let answer = bed.call(0, &["resolve", "a.org/lib/other"]);
     assert!(!answer.ok && answer.errors.contains("has no module for a.org/lib/other"), "{}", answer.errors);

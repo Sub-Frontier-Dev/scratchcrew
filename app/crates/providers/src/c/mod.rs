@@ -16,7 +16,6 @@ mod fetched;
 mod inputs;
 mod logins;
 mod mentions;
-mod names;
 mod packages;
 mod pkgconfig;
 mod proof;
@@ -330,7 +329,7 @@ impl Provider for C {
             library.of_tree |= library.source.as_ref().is_some_and(|source| source.starts_with(&at.tree));
         }
         let of_tools = seen.facts.iter().flat_map(|facts| facts.unlisted.iter().cloned());
-        add_unlisted(self, &mut found, of_tools.chain(names::of(&seen.project)?));
+        add_unlisted(self, &mut found, false, of_tools);
         Ok(found)
     }
 
@@ -353,7 +352,7 @@ impl Provider for C {
     /// for any other project the answer of the other providers counts.
     fn resolve(&self, at: &Place, name: &str, _version: Option<&str>) -> Result<Option<Library>> {
         if Project::of(&at.tree)?.is_some() {
-            if at.is_private {
+            if at.is_private() {
                 bail!("C and C++ have no package registry. The project has {name}, so no registry of another language was asked for it");
             }
             bail!("C and C++ have no package registry");

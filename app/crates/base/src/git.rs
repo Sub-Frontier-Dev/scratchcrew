@@ -326,6 +326,12 @@ pub fn files_tree(tree: &Tree, byproducts: bool) -> Result<Option<String>> {
     }
 }
 
+/// The files below a folder of a work tree that git tracks, as paths below the folder.
+pub fn tracked(folder: &Path) -> Result<Vec<String>> {
+    let found = output(At::Repo(folder), &["ls-files", "--cached", "-z"], None)?;
+    Ok(String::from_utf8_lossy(&found).split('\0').filter(|file| !file.is_empty()).map(String::from).collect())
+}
+
 /// The folders of the submodules of a work tree, as its index names them.
 pub fn submodules(tree: &Tree) -> Result<Vec<PathBuf>> {
     let staged = output(At::Tree(tree), &["ls-files", "--stage", "-z"], None)?;

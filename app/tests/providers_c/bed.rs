@@ -295,7 +295,7 @@ pub(crate) fn names(lines: &[Value]) -> Vec<String> {
         let is_mark = |mark: &str| mark.len() == 12 && mark.chars().all(|c| c.is_ascii_hexdigit());
         format!("{}{end}", version.rsplit_once('#').filter(|(_, mark)| is_mark(mark)).map_or(version, |(version, _)| version))
     };
-    let mut names: Vec<String> = lines.iter().map(|l| format!("{} {}", l["name"].as_str().unwrap(), version(l))).collect();
+    let mut names: Vec<String> = lines.iter().filter(|l| l["name"] != "").map(|l| format!("{} {}", l["name"].as_str().unwrap(), version(l))).collect();
     names.sort();
     names
 }

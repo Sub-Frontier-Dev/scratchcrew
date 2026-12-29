@@ -42,8 +42,8 @@ impl Registry {
 
     /// The calls since the last look that name the library.
     fn learned(&self, name: &str) -> Vec<String> {
-        let last = name.rsplit(['/', ':', '.']).next().unwrap().to_lowercase();
-        assert!(last.chars().all(|c| c.is_ascii_alphanumeric()), "no word of a path can be {last}");
+        let last = name.rsplit(|c: char| !c.is_ascii_alphanumeric()).next().unwrap().to_lowercase();
+        assert!(!last.is_empty(), "no word of a path can be the end of {name}");
         let calls = std::mem::take(&mut *self.asked.lock().unwrap());
         calls.into_iter().filter(|path| path.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word == last)).collect()
     }
@@ -53,7 +53,7 @@ impl Registry {
 fn names(provider: &str, bed: &Bed) -> (Vec<&'static str>, Option<&'static str>) {
     match provider {
         "node" if bed.tree.join("pnpm-lock.yaml").is_file() => (vec!["lib", "deep"], Some("release")),
-        "node" => (vec!["lib", "absent"], Some("release")),
+        "node" => (vec!["lib", "absent", "alias"], Some("release")),
         "python" => (vec!["lib", "deep", "absent"], Some("release")),
         "rust" => (vec!["lib", "deep", "app"], Some("release")),
         "dotnet" => (vec!["Lib", "App"], Some("Release")),
@@ -61,7 +61,9 @@ fn names(provider: &str, bed: &Bed) -> (Vec<&'static str>, Option<&'static str>)
         "php" => (vec!["fork/lib", "a/shop"], Some("shop/release")),
         "lua" => (vec!["tool", "absent", "shop"], None),
         "ruby" => (vec!["pay", "deep"], Some("release")),
-        "go" => (vec!["a.org/lib", "b.org/fork", "a.org/folder", "a.org/own", "a.org/deep", "a.org/shop"], Some("a.org/release")),
+        "go" => {
+            (vec!["a.org/lib", "b.org/fork", "a.org/folder", "a.org/own", "a.org/deep", "a.org/shop", "a.org/replaced", "b.org/secret", "b.org/secret/v2"], Some("a.org/release"))
+        }
         "c" => (vec!["shop/release"], None),
         other => panic!("the provider {other} needs its names here"),
     }
@@ -153,4 +155,112 @@ fn no_public_registry_learns_a_name_that_is_not_known_to_be_public() {
             assert!(!registry.learned(name).is_empty(), "{provider} {name}: {answer:?}");
         }
     }
+}
+
+/// For each provider a private name in each kind of file that can hold one, also in forms that no provider reads.
+const FILES: [(&str, &str, &str, &str); 72] = [
+    ("node", "package.json", r#"{"name": "top", "overrides": {"corp-override": "1"}, "dependencies": {"ui": "npm:@acme/alias@1.0.0"}}"#, "@acme/alias"),
+    ("node", "web/package.json", r#"{"dependencies": {"corp-comma": "1",}}"#, "corp-comma"),
+    ("node", "merge/package.json", "<<<<<<< ours\n{\"dependencies\": {\"corp-marks\": \"1\"}}\n=======\n", "corp-marks"),
+    ("node", "package-lock.json", r#"{"packages": {"node_modules/ui": {"name": "@acme/target", "version": "1.0.0"}}}"#, "@acme/target"),
+    ("node", "web/package-lock.json", r#"{"packages": {"node_modules/@acme/weblock": {"version": "1.0.0"}}}"#, "@acme/weblock"),
+    ("node", "old/npm-shrinkwrap.json", r#"{"dependencies": {"corp-shrink": {"version": "1.0.0"}}}"#, "corp-shrink"),
+    ("node", "one/yarn.lock", "x@npm:@acme/yarnalias@1:\n  version \"1.0.0\"\n", "@acme/yarnalias"),
+    ("node", "two/yarn.lock", "\"corp-berry@npm:^1\":\n  version: 1.0.0\n", "corp-berry"),
+    ("node", "web/pnpm-lock.yaml", "packages:\n\n  '@acme/pnpmlock@1.0.0':\n    resolution: {}\n", "@acme/pnpmlock"),
+    ("node", "pnpm-workspace.yaml", "catalog:\n  corp-catalog: 1.0.0\n", "corp-catalog"),
+    ("node", "web/bun.lock", r#"{"packages": {"corp-bun": ["corp-bun@1.0.0", "https://npm.example/corp-bun.tgz", {}, ""],},}"#, "corp-bun"),
+    ("node", "old/bun.lockb", "\0\u{1}corp-binary\0", "corp-binary"),
+    ("node", ".npmrc", "@scoped:registry=https://npm.example/\n", "@scoped/anything"),
+    ("node", ".yarnrc.yml", "npmScopes:\n  yarnscope:\n    npmRegistryServer: https://npm.example\n", "@yarnscope/thing"),
+    ("python", "requirements.txt", "-r base.txt\n-rmore/deep.txt\nacme--dashes==1.0\n", "acme-dashes"),
+    ("python", "base.txt", "corp-named\n", "corp-named"),
+    ("python", "more/deep.txt", "-c ../limits.txt\ncorp-deeper\n", "corp-deeper"),
+    ("python", "limits.txt", "corp-limit<2\n", "corp-limit"),
+    ("python", "requirements/base.txt", "corp-folder\n", "corp-folder"),
+    ("python", "dev-requirements.in", "corp-source\n", "corp-source"),
+    ("python", "constraints.txt", "acme-.mixed==1\n", "acme_mixed"),
+    (
+        "python",
+        "pyproject.toml",
+        "[build-system]\nrequires = ['corp-backend']\n[tool.poetry.group.dev.dependencies]\ncorp-group = '1'\n[tool.uv]\ndev-dependencies = ['corp-uvdev']\n[tool.pdm.dev-dependencies]\ntest = ['corp-pdmdev']\n[tool.hatch.envs.default]\ndependencies = ['corp-hatch']\n",
+        "corp-backend",
+    ),
+    ("python", "", "", "corp-group"),
+    ("python", "", "", "corp-uvdev"),
+    ("python", "", "", "corp-pdmdev"),
+    ("python", "", "", "corp-hatch"),
+    ("python", "merge/pyproject.toml", "<<<<<<< ours\n[project]\ndependencies = ['corp-pymarks']\n", "corp-pymarks"),
+    ("python", "setup.py", "setup(install_requires=['corp-setup>=1'])\n", "corp-setup"),
+    ("python", "setup.cfg", "[options]\ninstall_requires =\n    corp-cfg\n", "corp-cfg"),
+    ("python", "poetry.lock", "[[package]]\nname = \"corp-poetry\"\nversion = \"1.0\"\n", "corp-poetry"),
+    ("python", "uv.lock", "[[package]]\nname = \"corp-uvlock\"\nversion = \"1.0\"\n", "corp-uvlock"),
+    ("python", "pdm.lock", "[[package]]\nname = \"corp-pdmlock\"\nversion = \"1.0\"\n", "corp-pdmlock"),
+    ("python", "pylock.toml", "[[packages]]\nname = \"corp-pylock\"\n", "corp-pylock"),
+    ("python", "Pipfile", "[packages]\ncorp-pipfile = \"*\"\n", "corp-pipfile"),
+    ("python", "Pipfile.lock", r#"{"default": {"corp-piplock": {"version": "==1.0"}}}"#, "corp-piplock"),
+    ("python", "environment.yml", "dependencies:\n  - pip:\n    - corp-conda\n", "corp-conda"),
+    (
+        "rust",
+        "Cargo.toml",
+        "[package]\nname = \"top\"\nversion = \"0.1.0\"\n[target.'cfg(unix)'.build-dependencies]\nx = { package = \"corp-renamed\", version = \"1\" }\n",
+        "corp-renamed",
+    ),
+    ("rust", "merge/Cargo.toml", "<<<<<<< ours\n[dependencies]\nacme-plain = \"1\"\n", "acme-plain"),
+    ("rust", "tool/Cargo.lock", "[[package]]\nname = \"corp-locked\"\nversion = \"1.0.0\"\n", "corp-locked"),
+    ("rust", ".cargo/config.toml", "[patch.crates-io]\ncorp-patched = { path = \"x\" }\n", "corp-patched"),
+    ("dotnet", "app/app.csproj", "<Project><ItemGroup><PackageReference Update=\"Corp.Updated\" Version=\"1\" /></ItemGroup></Project>", "Corp.Updated"),
+    ("dotnet", "app/lib.fsproj", "<Project><PackageReference Include='Corp.Fsharp' /></Project>", "Corp.Fsharp"),
+    ("dotnet", "app/lib.vbproj", "<Project><PackageReference Include='Corp.Basic' /></Project>", "Corp.Basic"),
+    ("dotnet", "Directory.Packages.props", "<Project><ItemGroup><GlobalPackageReference Include=\"Corp.Global\" Version=\"1\" /></ItemGroup></Project>", "Corp.Global"),
+    ("dotnet", "Directory.Build.targets", "<Project><PackageReference Include=\"Corp.Targets\" /></Project>", "Corp.Targets"),
+    ("dotnet", "eng/Shared.props", "<Project><PackageReference Include=\"Corp.Shared\" /></Project>", "Corp.Shared"),
+    ("dotnet", "app/packages.lock.json", r#"{"version": 1, "dependencies": {"net9.0": {"Corp.Netlock": {"type": "Transitive", "resolved": "1.0.0"}}}}"#, "Corp.Netlock"),
+    ("dotnet", "Corp.Stem/Corp.Filename.csproj", "<Project />", "Corp.Filename"),
+    ("jvm", "build.gradle.kts", "dependencies { implementation(\"corp.acme\", \"threeparts\", \"1.0\") }\n", "corp.acme:threeparts"),
+    ("jvm", "build.gradle", "dependencies { api group: 'corp.acme', name: 'mapform', version: '1' }\n", "corp.acme:mapform"),
+    ("jvm", "settings.gradle", "include ':billing'\n", "corp.acme:billing"),
+    ("jvm", "gradle/libs.versions.toml", "[libraries]\nx = { module = \"corp.acme:catalog\", version = \"1\" }\n", "corp.acme:catalog"),
+    ("jvm", "gradle.lockfile", "corp.acme:gradlelock:1.0=compileClasspath\n", "corp.acme:gradlelock"),
+    ("jvm", "buildSrc/src/main/kotlin/deps/Deps.kt", "object Deps { const val X = \"corp.acme:kotlinconst:1.0\" }\n", "corp.acme:kotlinconst"),
+    ("jvm", "build-logic/src/main/java/Rule.java", "class Rule { String x = \"corp.acme:javaconst:1.0\"; }\n", "corp.acme:javaconst"),
+    ("jvm", "pom.xml", "<project><dependencies><dependency><groupId>corp.acme</groupId><artifactId>mavendep</artifactId></dependency>", "corp.acme:mavendep"),
+    ("php", "composer.json", r#"{"name": "own/top", "suggest": {"corp/suggested": "for more"}}"#, "corp/suggested"),
+    ("php", "site/composer.json", r#"{"require": {"corp/phpcomma": "1",}}"#, "corp/phpcomma"),
+    ("php", "site/composer.lock", r#"{"packages": [{"name": "corp\/phplock", "version": "1.0"}]}"#, "corp/phplock"),
+    ("lua", "app-1.0-1.rockspec", "local x = 'corp-rock'\ndependencies = { x }\n", "corp-rock"),
+    ("ruby", "Gemfile", "source 'https://rubygems.org'\n%w[corpword].each { |name| gem name }\n", "corpword"),
+    ("ruby", "site/Gemfile.lock", "GEM\n  specs:\n    corp-gemlock (1.0)\n", "corp-gemlock"),
+    ("ruby", "app.gemspec", "Gem::Specification.new { |s| s.add_dependency 'corp-spec' }\n", "corp-spec"),
+    ("go", "go.mod", "module corp.example/top\n\ngo 1.23\n\nrequire(\n\tcorp.example/nospace v1.0.0\n)\n", "corp.example/nospace"),
+    ("go", "", "", "corp.example/nospace/v2"),
+    ("go", "", "", "corp.example/nospace/sub"),
+    ("go", "tool/go.sum", "corp.example/onlysum v1.0.0/go.mod h1:x\n", "corp.example/onlysum"),
+    ("go", "go.work", "go 1.23\n\nreplace corp.example/worked => ./x\n", "corp.example/worked"),
+    ("c", "CMakeLists.txt", "set(NAME corpvariable)\nfind_package(${NAME})\n", "corpvariable"),
+    ("c", "conanfile.py", "class X:\n    requires = ('corppy/1.0',)\n", "corppy"),
+    ("c", "conan.lock", r#"{"requires": ["corpconanlock/1.0#x"],}"#, "corpconanlock"),
+    ("c", "vcpkg.json", r#"{"dependencies": ["corpbroken",]}"#, "corpbroken"),
+];
+
+/// A public registry gets no name that stands in a file of the project, whatever the form of the file.
+#[test]
+fn no_public_registry_learns_a_name_that_stands_in_a_file_of_the_project() {
+    let registry = Registry::new();
+    let bed = registry.take_the_place_of_all(Bed::new("none", str::to_string));
+    for (_, path, text, _) in FILES.iter().filter(|(_, path, ..)| !path.is_empty()) {
+        bed.tree.file(path, text);
+    }
+    let wide: Vec<u8> = [0xfe_ff].into_iter().chain("corp-wide==1.0\n".encode_utf16()).flat_map(u16::to_le_bytes).collect();
+    std::fs::write(bed.tree.join("requirements-wide.txt"), wide).unwrap();
+    let mut learned = Vec::new();
+    for (provider, path, _, name) in FILES.into_iter().chain([("python", "requirements-wide.txt", "", "corp-wide")]) {
+        bed.call(provider, &["resolve", name]).ok();
+        bed.call(provider, &["origin", name, "1.0"]).ok();
+        bed.ask_index(name);
+        learned.extend(registry.learned(name).into_iter().map(|call| format!("{provider} {path} {name}: {call}")));
+    }
+    assert_eq!(learned, Vec::<String>::new());
+    bed.ask_index("unused");
+    assert!(registry.learned("unused").len() > 1, "the registries hear of a name that no file has");
 }

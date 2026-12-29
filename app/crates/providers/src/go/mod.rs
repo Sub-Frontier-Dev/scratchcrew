@@ -288,7 +288,7 @@ impl Provider for Go {
         libraries.sort_by(|one, other| (&one.name, &one.version).cmp(&(&other.name, &other.version)));
         libraries.dedup_by(|one, other| (&one.name, &one.version) == (&other.name, &other.version));
         found.extend(libraries);
-        add_unlisted(self, &mut found, modules.unlisted().chain(manifests.into_iter().filter_map(|manifest| manifest.module)));
+        add_unlisted(self, &mut found, true, modules.proven());
         Ok(found)
     }
 

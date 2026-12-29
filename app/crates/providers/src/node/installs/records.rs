@@ -20,10 +20,13 @@ const YARN_1_STATE: &str = ".yarn-integrity";
 /// The lock files of Bun. The older one is binary, and this module does not read it.
 const BUN_LOCKS: [&str; 2] = ["bun.lock", "bun.lockb"];
 
+const NPM_LOCKS: [&str; 2] = ["npm-shrinkwrap.json", "package-lock.json"];
+const PNPM_LOCK: &str = "pnpm-lock.yaml";
+const YARN_LOCK: &str = "yarn.lock";
 /// The hosts that serve the public npm registry.
 const PUBLIC: [&str; 2] = ["registry.npmjs.org", "registry.yarnpkg.com"];
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Source {
     /// A release of the public registry.
     Release,
@@ -49,6 +52,15 @@ impl Source {
         if is_public_registry(address) { Source::Release } else { Source::Other { address: address.into(), content: content.or_else(|| pinned(address)) } }
     }
 
+    /// True if this source proves that the package `name` came from the public registry.
+    pub(super) fn is_public(&self, name: &str) -> bool {
+        match self {
+            Source::Release => true,
+            Source::Unnamed { content } => content.as_ref().is_some_and(|content| is_in_metadata(name, content)),
+            Source::Other { .. } => false,
+        }
+    }
+
     /// The same source, without a content that only the state of the install names.
     fn checked(self, is_in_lock: bool) -> Source {
         match self {
@@ -58,17 +70,13 @@ impl Source {
     }
 }
 
-/// The names of all packages in the lock files of a project.
-pub(super) fn names(root: &Path) -> BTreeSet<String> {
-    let pnpm = files::yaml::<PnpmLock>(&root.join("pnpm-lock.yaml")).map(|lock| lock.known(&Registries::default())).unwrap_or_default();
-    let yarn = files::yaml::<BTreeMap<String, YarnPackage>>(&root.join("yarn.lock")).unwrap_or_default();
-    let of_yarn = yarn.into_values().filter_map(|package| Some(split(&package.resolution?)?.0.to_string()));
-    let known = locked(root).into_iter().chain(pnpm);
-    known.map(|known| known.name).chain(of_yarn).collect()
+/// True for the name of a lock file.
+pub(super) fn is_lock(file: &str) -> bool {
+    [NPM_LOCKS[0], NPM_LOCKS[1], PNPM_LOCK, YARN_LOCK].contains(&file) || BUN_LOCKS.contains(&file)
 }
 
 /// A package that an install or a lock file names.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Known {
     /// The path of its folder below the root of the install, if the package manager writes it.
     pub(super) place: Option<String>,
@@ -129,6 +137,11 @@ fn split(package: &str) -> Option<(&str, &str)> {
     Some((package.get(..at)?, package.get(at + 1..)?))
 }
 
+/// The name of the package that a pattern of a project asks for. It can have an alias, as in `ui@npm:@scope/name@1.0`.
+fn asked(pattern: &str) -> Option<&str> {
+    let (name, range) = split(pattern)?;
+    Some(range.strip_prefix("npm:").and_then(split).map_or(name, |(name, _)| name))
+}
 /// The packages of an install, with only the contents that the lock file names too.
 fn checked(state: Vec<Known>, lock: Option<Vec<Known>>) -> Vec<Known> {
     let lock = lock.unwrap_or_default();
@@ -144,6 +157,8 @@ struct NpmLock {
 
 #[derive(Deserialize)]
 struct NpmPackage {
+    /// The name of the package itself, if the folder has an alias.
+    name: Option<String>,
     version: Option<String>,
     #[serde(default)]
     resolved: String,
@@ -153,7 +168,7 @@ struct NpmPackage {
 fn npm_packages(file: &Path) -> Option<Vec<Known>> {
     let lock: NpmLock = serde_json::from_str(&files::text(file).ok()?).ok()?;
     let known = |(place, package): (String, NpmPackage)| {
-        let name = place.rsplit_once("node_modules/")?.1.to_string();
+        let name = package.name.unwrap_or(place.rsplit_once("node_modules/")?.1.to_string());
         Some(Known { name, place: Some(place), version: package.version, source: Source::of(&package.resolved, package.integrity) })
     };
     Some(lock.packages.into_iter().filter_map(known).collect())
@@ -161,7 +176,7 @@ fn npm_packages(file: &Path) -> Option<Vec<Known>> {
 
 fn npm_lock(root: &Path) -> Option<Vec<Known>> {
     // npm reads the first one of these files that is there.
-    npm_packages(&root.join("npm-shrinkwrap.json")).or_else(|| npm_packages(&root.join("package-lock.json")))
+    NPM_LOCKS.iter().find_map(|lock| npm_packages(&root.join(lock)))
 }
 
 fn npm(root: &Path) -> Option<Vec<Known>> {
@@ -169,11 +184,10 @@ fn npm(root: &Path) -> Option<Vec<Known>> {
     Some(checked(state, npm_lock(root)))
 }
 
-/// The packages of the lock files that name the address of each package: those of npm, Yarn 1 and Bun. The ones of
-/// pnpm and of newer versions of Yarn leave the registry to the settings of each computer.
+/// The packages of the lock files. The one of newer versions of Yarn proves nothing.
 pub(super) fn locked(root: &Path) -> Vec<Known> {
-    let bun = bun(root).unwrap_or_default();
-    npm_lock(root).into_iter().flatten().chain(yarn_1_lock(&files::text(&root.join("yarn.lock")).unwrap_or_default())).chain(bun).collect()
+    let bun = bun(root).unwrap_or_default().into_iter().chain(pnpm_lock(root, &registries_of(root)).unwrap_or_default());
+    npm_lock(root).into_iter().flatten().chain(yarn_1_lock(&files::text(&root.join(YARN_LOCK)).unwrap_or_default())).chain(bun).collect()
 }
 
 /// The lock file of Yarn 1 has a format of its own: a line `"name@range", "name@range":` at the start of each
@@ -183,7 +197,7 @@ fn yarn_1_lock(text: &str) -> Vec<Known> {
     let mut found = Vec::new();
     for line in text.lines() {
         if !line.starts_with([' ', '#']) && line.ends_with(':') {
-            names = line.trim_end_matches(':').split(", ").filter_map(|pattern| Some(split(pattern.trim_matches('"'))?.0.to_string())).collect();
+            names = line.trim_end_matches(':').split(", ").filter_map(|pattern| Some(asked(pattern.trim_matches('"'))?.to_string())).collect();
         } else if let Some(address) = line.trim().strip_prefix("resolved \"").and_then(|rest| rest.strip_suffix('"')) {
             found.extend(names.drain(..).map(|name| Known { place: None, name, version: None, source: Source::of(address, None) }));
         }
@@ -289,13 +303,23 @@ pub(super) fn shared_store(root: &Path) -> Option<PathBuf> {
 
 fn pnpm(root: &Path) -> Option<Vec<Known>> {
     let modules = root.join("node_modules");
-    let written = |file: &Path| files::yaml::<PnpmSettings>(file).and_then(|settings| settings.registries).map(Registries::from_table);
     // Newer versions leave the registries out of their state, which are those of all settings together.
-    let of_project = || written(&root.join("pnpm-workspace.yaml")).unwrap_or_else(|| npmrc(root)).without_public();
-    let registries = written(&modules.join(PNPM_MODULES)).unwrap_or_else(of_project);
+    let registries = written(&root.join("node_modules").join(PNPM_MODULES)).unwrap_or_else(|| registries_of(root));
     let state = files::yaml::<PnpmLock>(&modules.join(PNPM_STATE))?.known(&registries);
-    let lock = files::yaml::<PnpmLock>(&root.join("pnpm-lock.yaml")).map(|lock| lock.known(&registries));
-    Some(checked(state, lock))
+    Some(checked(state, pnpm_lock(root, &registries)))
+}
+
+/// The registries that a pnpm-workspace.yaml or a .npmrc names, except for the public one, whose name proves nothing.
+fn registries_of(root: &Path) -> Registries {
+    written(&root.join("pnpm-workspace.yaml")).unwrap_or_else(|| npmrc(root)).without_public()
+}
+
+fn written(file: &Path) -> Option<Registries> {
+    files::yaml::<PnpmSettings>(file).and_then(|settings| settings.registries).map(Registries::from_table)
+}
+
+fn pnpm_lock(root: &Path, registries: &Registries) -> Option<Vec<Known>> {
+    files::yaml::<PnpmLock>(&root.join(PNPM_LOCK)).map(|lock| lock.known(registries))
 }
 
 /// The folders in which pnpm keeps what the public registry said about each package, in the form of several
@@ -311,7 +335,7 @@ pub(super) fn pnpm_metadata() -> Vec<PathBuf> {
 }
 
 /// True if the public registry has the package with this checksum, as far as pnpm asked it on this computer.
-pub(super) fn is_in_metadata(name: &str, checksum: &str) -> bool {
+fn is_in_metadata(name: &str, checksum: &str) -> bool {
     pnpm_metadata().iter().any(|folder| ["json", "jsonl"].iter().any(|end| is_in_index(&folder.join(format!("{name}.{end}")), checksum)))
 }
 
@@ -361,7 +385,7 @@ fn without_peers(reference: &str) -> &str {
 
 fn yarn(root: &Path) -> Option<Vec<Known>> {
     let state: BTreeMap<String, YarnPackage> = files::yaml(&root.join("node_modules").join(YARN_STATE))?;
-    let lock: BTreeMap<String, YarnPackage> = files::yaml(&root.join("yarn.lock")).unwrap_or_default();
+    let lock: BTreeMap<String, YarnPackage> = files::yaml(&root.join(YARN_LOCK)).unwrap_or_default();
     let checksums: BTreeMap<String, String> = lock.into_values().filter_map(|package| Some((package.resolution?, package.checksum?))).collect();
     let settings: YarnSettings = files::yaml(&root.join(".yarnrc.yml")).unwrap_or_default();
     let scopes = settings.npm_scopes.into_iter().filter_map(|(scope, of)| Some((format!("@{scope}"), of.npm_registry_server?)));
@@ -390,11 +414,11 @@ struct Yarn1State {
 fn yarn_1(root: &Path) -> Option<Vec<Known>> {
     let state: Yarn1State = serde_json::from_str(&files::text(&root.join("node_modules").join(YARN_1_STATE)).ok()?).ok()?;
     // Its lock file has a format of its own, with a line `resolved "ADDRESS"` for each package.
-    let lock = files::text(&root.join("yarn.lock")).unwrap_or_default();
+    let lock = files::text(&root.join(YARN_LOCK)).unwrap_or_default();
     let named: BTreeSet<&str> = lock.lines().filter_map(|line| line.trim().strip_prefix("resolved \"")?.strip_suffix('"')).collect();
     let known = |(pattern, address): (String, String)| {
         let source = Source::of(&address, None);
-        Some(Known { place: None, name: split(&pattern)?.0.into(), version: None, source: source.checked(named.contains(address.as_str())) })
+        Some(Known { place: None, name: asked(&pattern)?.into(), version: None, source: source.checked(named.contains(address.as_str())) })
     };
     Some(state.lockfile_entries.into_iter().filter_map(known).collect())
 }

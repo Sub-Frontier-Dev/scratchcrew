@@ -15,7 +15,7 @@ use serde::{Deserialize, Deserializer};
 use super::edited::{self, Edits};
 use super::exact::{Exact, has_content, hash, is_digest, is_meant, mark, may_ask_registry, released};
 use super::registry::{self, Address, Checksum};
-use super::{Owners, Place, Provider, add_unlisted, files, is_word, numbers, origin, reads, set, strings};
+use super::{Owners, Place, Provider, files, is_word, numbers, origin, reads, set, strings};
 use archive::Key;
 use scratchcrew_index::index::provider::{InstallNote, Library, Origin};
 use servers::{Repositories, Servers};
@@ -542,7 +542,7 @@ impl Provider for Php {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["composer.json", "composer.lock", "patches.json", "patches.lock.json", version::FILES[0], version::FILES[1], version::FILES[2]]
+        &["composer*.json", "composer*.lock", "patches.json", "patches.lock.json", version::FILES[0], version::FILES[1], version::FILES[2]]
     }
 
     /// The patches that a plugin of Composer applies to the packages, and its further lists of them.
@@ -587,10 +587,6 @@ impl Provider for Php {
         let mut libraries = vec![standard(at, &projects)];
         libraries.extend(found.into_values());
         libraries.extend(direct.difference(&known).map(|name| unlocked(&projects, name)));
-        let own = projects
-            .iter()
-            .flat_map(|project| project.locked.iter().filter(|package| project.is_own(package, &at.tree)).map(|package| &package.name).chain(&project.manifest.name));
-        add_unlisted(self, &mut libraries, own.cloned());
         Ok(libraries)
     }
 
@@ -626,7 +622,7 @@ impl Provider for Php {
             // `list` names a package without a lock file, and only the lock file and Packagist describe it.
             None if library.missing.is_some() => None,
             None if library.version.contains('#') => from_servers(&projects, &library.name)?.and_then(|all| all.into_iter().find(|p| p.exact(&at.tree).version == library.version)),
-            None if at.is_private => None,
+            None if at.is_private() => None,
             None => releases(&library.name)?.and_then(|all| all.into_iter().find(|p| same_version(&p.version, &library.version))),
         };
         let Some(package) = package else { return Ok(Origin::default()) };
@@ -681,7 +677,7 @@ impl Provider for Php {
             return Ok(Some(library));
         }
         // Packagist signed a pinned package, so it knows the name, also if the code comes from another address.
-        may_ask_registry(&Place { is_private: at.is_private && pinned.is_none(), ..at.clone() }, &name, version)?;
+        may_ask_registry(&at.unless(pinned.is_some()), &name, version)?;
         let Some(releases) = releases(&name)? else { bail!("Packagist has no package {name}: {}", release_list(&name)) };
         let wanted = version.or(pinned.map(|p| p.version.as_str()));
         let Some(release) = chosen(&releases, wanted, &at.tree) else { bail!("Packagist has no release {} of {name}: {}", wanted.unwrap_or_default(), release_list(&name)) };

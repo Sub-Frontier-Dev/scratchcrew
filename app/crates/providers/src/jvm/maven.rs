@@ -150,7 +150,7 @@ impl Repositories {
                 (urls, own)
             }
         };
-        Ok(Repositories { urls, own, cache, problems: Vec::new(), memory: None, is_private: at.is_private })
+        Ok(Repositories { urls, own, cache, problems: Vec::new(), memory: None, is_private: at.is_private() })
     }
 
     /// For a library that is public or not. No public repository learns the name of a private one.

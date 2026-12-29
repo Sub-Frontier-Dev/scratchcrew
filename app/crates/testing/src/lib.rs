@@ -187,7 +187,7 @@ pub fn answers(text: &str) -> Vec<serde_json::Value> {
 /// mark has another source.
 pub fn answer_of_registry(text: &str) -> Vec<serde_json::Value> {
     let lines = answers(text);
-    for library in lines.iter().filter(|line| line.get("import_skip").is_some() && line["standard"] != true) {
+    for library in lines.iter().filter(|line| line.get("import_skip").is_some() && line["name"] != "" && line["standard"] != true) {
         let version = library["version"].as_str().expect("a library has a version");
         let is_plain = version.contains(|c: char| c.is_ascii_digit()) && !version.contains('#');
         let is_edited = version.contains('#') && library["of_tree"] == true;

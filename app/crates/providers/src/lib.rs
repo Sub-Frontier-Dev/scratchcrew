@@ -45,6 +45,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 
 use owners::Owners;
+use scratchcrew_index::index::project_names::{HELP, Texts};
 use scratchcrew_index::index::provider::{BuiltIn, InstallNote, Library, Origin, Providers, meant};
 
 /// One language or package system.
@@ -148,7 +149,7 @@ fn origins(provider: &dyn Provider, at: &Place) -> Result<Vec<Origin>> {
     // The call only reads, also when the caller may build.
     let libraries = provider.list(&Place { build_in: None, ..at.clone() })?;
     let named = |library: &Library| {
-        let found = named_origin(provider, &Place { is_private: !library.public, ..at.clone() }, library)?;
+        let found = named_origin(provider, &at.with(library), library)?;
         // Without its sources, a library counts only if its package is here and names a repository.
         if library.missing.is_some() && !library.standard && found.repository.is_none() {
             return Ok(None);
@@ -164,7 +165,7 @@ fn origins(provider: &dyn Provider, at: &Place) -> Result<Vec<Origin>> {
 fn resolved(provider: &dyn Provider, at: &Place, name: &str, version: Option<&str>) -> Result<(Option<Library>, Place)> {
     let (name, given) = provider.parts(name);
     let asked = version.or(given);
-    let at = at.about(&provider.list(&Place { build_in: None, ..at.clone() })?, &name);
+    let at = at.about(provider, &provider.list(&Place { build_in: None, ..at.clone() })?, &name);
     let found = provider.resolve(&at, &name, asked)?;
     if let (Some(asked), Some(found)) = (asked, &found)
         && !exact::has_content(asked, &found.version)
@@ -199,7 +200,7 @@ pub fn built_in() -> Vec<BuiltIn> {
     ALL.iter().map(|provider| built_in_of(*provider)).collect()
 }
 
-fn built_in_of(p: &'static dyn Provider) -> BuiltIn {
+fn built_in_of(p: &dyn Provider) -> BuiltIn {
     BuiltIn {
         name: p.name(),
         build_files: p.build_files(),
@@ -230,9 +231,9 @@ struct Place {
     cache: PathBuf,
     /// The build tool may run in this folder.
     build_in: Option<PathBuf>,
-    /// The call is about a library of the project that is not known to be public. No public registry learns
-    /// its name: see [`Place::may_ask`].
-    is_private: bool,
+    /// Why no public registry may learn the name of the library that the call is about, if it is one of the
+    /// project that is not known to be public: see [`Place::may_ask`].
+    private: Option<String>,
 }
 
 impl Place {
@@ -243,42 +244,60 @@ impl Place {
             state: folder("SCRATCHCREW_STATE")?,
             cache: folder("SCRATCHCREW_CACHE")?,
             build_in: set("SCRATCHCREW_BUILD_IN").map(PathBuf::from),
-            is_private: false,
+            private: None,
         })
     }
 
-    /// The place for a call about the library that a caller names. `libraries` is the list of the project.
-    fn about(&self, libraries: &[Library], name: &str) -> Place {
+    /// The place for a call about the library that a caller names. `libraries` is the list of the project. A name
+    /// that the list lacks belongs to the project too if a build file of the provider has it.
+    fn about(&self, provider: &dyn Provider, libraries: &[Library], name: &str) -> Place {
         let meant = meant(libraries, name);
-        Place { is_private: meant.iter().any(|library| !library.public), ..self.clone() }
+        let private = match meant.iter().find(|library| !library.public) {
+            Some(_) => Some(unproven(name)),
+            None if meant.is_empty() => Texts::of(&self.tree, &built_in_of(provider).patterns()).holding(name).reason(name),
+            None => None,
+        };
+        Place { private, ..self.clone() }
+    }
+
+    /// The place for a call about a library of the list.
+    fn with(&self, library: &Library) -> Place {
+        Place { private: (!library.public).then(|| unproven(&library.name)), ..self.clone() }
+    }
+
+    fn is_private(&self) -> bool {
+        self.private.is_some()
+    }
+
+    /// The same place for a library that a proof shows to be public if `is_public`.
+    fn unless(&self, is_public: bool) -> Place {
+        Place { private: self.private.clone().filter(|_| !is_public), ..self.clone() }
     }
 
     /// An error if no public registry may learn the name of the library of this call. Each provider asks
     /// this before its first request with a name.
     fn may_ask(&self, name: &str) -> Result<()> {
-        if self.is_private {
-            bail!(
-                "the project has {name}, and nothing on this computer says that it came from the public registry. So the registry was not asked for it. Install the dependencies of the project, or run in the repository: scratchcrew index --build"
-            );
+        match &self.private {
+            Some(why) => bail!("no public registry was asked for {name}: {why}. {HELP}"),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 
-/// Adds names of the project that the list lacks. A name of the list is none of them. They go into an entry that
-/// is not public, as the entry decides whether a registry may learn its names.
-fn add_unlisted(provider: &dyn Provider, libraries: &mut Vec<Library>, names: impl IntoIterator<Item = String>) {
+fn unproven(name: &str) -> String {
+    format!("the project has {name}, and nothing on this computer says that it came from the public registry")
+}
+
+/// Adds names of the project that the list lacks. A name of the list is none of them. They go into an entry of their
+/// own, as the field `public` of an entry decides whether a registry may learn its names.
+fn add_unlisted(provider: &dyn Provider, libraries: &mut Vec<Library>, public: bool, names: impl IntoIterator<Item = String>) {
     let mut names: Vec<String> = names.into_iter().filter(|name| !libraries.iter().any(|library| library.name == *name || library.names.contains(name))).collect();
     names.sort();
     names.dedup();
     if names.is_empty() {
         return;
     }
-    if let Some(private) = libraries.iter_mut().find(|library| !library.public) {
-        private.unlisted.extend(names);
-    } else {
-        libraries.push(Library { ecosystem: provider.registry().unwrap_or(provider.name()).into(), unlisted: names, ..Library::default() });
-    }
+    libraries.push(Library { ecosystem: provider.registry().unwrap_or(provider.name()).into(), public, unlisted: names, ..Library::default() });
 }
 
 /// The value of a variable that is set and not empty.

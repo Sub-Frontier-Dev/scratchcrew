@@ -139,7 +139,7 @@ mod tests {
     use super::*;
 
     fn place(is_private: bool) -> Place {
-        Place { tree: "/t".into(), state: "/s".into(), cache: "/c".into(), build_in: None, is_private }
+        Place { tree: "/t".into(), state: "/s".into(), cache: "/c".into(), build_in: None, private: is_private.then(|| "a test".into()) }
     }
 
     #[test]

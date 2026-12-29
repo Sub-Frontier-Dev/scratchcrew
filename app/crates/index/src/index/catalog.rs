@@ -2,7 +2,7 @@
 //! the texts that the agents read in front of a task and after a new index.
 
 use scratchcrew_base::prompts::Parts;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -73,9 +73,9 @@ pub struct Catalog {
     /// Libraries that a platform of the build manages, with their versions.
     #[serde(default)]
     pub managed: Vec<String>,
-    /// Names that the list of libraries lacks and that stay on this computer (`Library::unlisted`).
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub unlisted: BTreeSet<String>,
+    /// Names that the list of libraries lacks (`Library::unlisted`), each with true if a proof shows that it is public.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, bool>,
     /// The git tree of the files that the graph of `project` was built from (`git::files_tree`).
     /// None if it is unknown, or if the folder had other files.
     #[serde(default, skip_serializing_if = "Option::is_none")]

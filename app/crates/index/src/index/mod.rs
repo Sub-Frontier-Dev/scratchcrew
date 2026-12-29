@@ -28,8 +28,9 @@ pub mod memory;
 mod names;
 pub mod notes;
 pub mod program;
+pub mod project_names;
 pub mod provider;
-mod registry;
+pub mod registry;
 pub mod related;
 pub mod session;
 pub mod source;
@@ -40,7 +41,7 @@ pub use catalog::{Catalog, Entry};
 use copy::{ALWAYS_OUT, copy_within};
 pub use copy::{big_slot, copy, is_large};
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -55,7 +56,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
 use made_from::MadeFrom;
-use provider::{BuildFiles, Call, Library, Program, Providers};
+use provider::{Call, Library, Program, Providers};
 
 const MOST_BYTES: u64 = 4 * 1024 * 1024;
 const AT_ONCE: usize = 3;
@@ -714,7 +715,7 @@ impl Indexer {
         let uses = self.uses(tree).await;
         let (mut libraries, problems) = self.libraries(tree, build_in).await;
         let made_from = MadeFrom::of(tree, &libraries, uses);
-        let (managed, unlisted) = (managed(&libraries), unlisted(&libraries));
+        let (managed, names) = (managed(&libraries), unlisted(&libraries));
         let (fetched, registry) = self.fetch_wanted(tree, &mut libraries, wanted.names, wanted.only, &managed).await?;
         let old = self.catalog(tree);
         let first_project = takeover::first_project(old.as_ref(), &graph);
@@ -737,7 +738,7 @@ impl Indexer {
             libraries: entries,
             problems: [problems, failed].concat(),
             managed: managed.into_iter().collect(),
-            unlisted,
+            names,
             build_files,
             made_from,
             rules: *provider::RULES,
@@ -838,20 +839,6 @@ impl Indexer {
         let covered: Vec<PathBuf> = scratchcrew_sandbox::sandbox::COVERED.iter().map(PathBuf::from).collect();
         Ok(copy::Reach::workers(view, &self.cache, tree, &inputs.written(), &caches, &covered))
     }
-
-    pub async fn build_file_patterns(&self, tree: &Path) -> Vec<BuildFiles> {
-        let mut patterns = Vec::new();
-        for program in self.providers.find() {
-            // The call prints fixed patterns and opens no folder of packages, so it asks for none.
-            match provider::build_files(&program, &self.plain_call(&program, tree, None)).await {
-                Ok(found) => patterns.extend(found),
-                Err(e) => tracing::debug!("provider {} names no build files: {e:#}", program.name()),
-            }
-        }
-        patterns.sort();
-        patterns.dedup();
-        patterns
-    }
 }
 
 fn last_commit(home: &Path) -> Option<u64> {
@@ -903,8 +890,13 @@ fn managed(libraries: &[Library]) -> BTreeSet<String> {
     libraries.iter().flat_map(|l| l.manages.iter().cloned()).collect()
 }
 
-fn unlisted(libraries: &[Library]) -> BTreeSet<String> {
-    libraries.iter().flat_map(|l| l.unlisted.iter().cloned()).collect()
+/// The names that the list lacks. One entry without a proof is enough for a name that is not known to be public.
+fn unlisted(libraries: &[Library]) -> BTreeMap<String, bool> {
+    let mut names = BTreeMap::new();
+    for (name, public) in libraries.iter().flat_map(|library| library.unlisted.iter().map(|name| (name, library.public))) {
+        *names.entry(name.clone()).or_insert(true) &= public;
+    }
+    names
 }
 
 /// Short names come first, because they are the main ones.

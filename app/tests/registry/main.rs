@@ -206,7 +206,8 @@ fn node_gets_a_package_from_the_npm_registry() {
     let answer = resolve("node", &tree, &cache, &["deep"], &environment);
     assert_eq!(answer.one()["source"].as_str().unwrap(), tree.0.join("node_modules/deep").to_str().unwrap());
     // The version of the lock file counts.
-    tree.file("package-lock.json", r#"{"packages": {"node_modules/demo": {"version": "1.5.0"}}}"#);
+    tree.file("package.json", r#"{"dependencies": {"demo": "1"}}"#);
+    tree.file("package-lock.json", r#"{"packages": {"node_modules/demo": {"version": "1.5.0", "resolved": "https://registry.npmjs.org/demo/-/demo-1.5.0.tgz"}}}"#);
     registry.file("demo/1.5.0", &package("demo", "1.5.0", ""));
     assert_eq!(resolve("node", &tree, &cache, &["demo"], &environment).one()["version"], "1.5.0");
     assert!(resolve("node", &tree, &cache, &["io.demo:core"], &environment).lines.is_empty());
@@ -236,7 +237,7 @@ fn python_gets_a_wheel_or_a_source_archive_from_pypi() {
     // A source archive is unpacked. The version can come from a requirements file.
     tree.file("requirements.txt", "Other[extra] == 2.0\n");
     let refused = resolve("python", &tree, &cache, &["other"], &environment);
-    assert!(!refused.ok && refused.errors.contains("the registry was not asked for it"), "{}", refused.errors);
+    assert!(!refused.ok && refused.errors.contains("no public registry was asked for"), "{}", refused.errors);
     uv.file("wheels-v5/pypi/other/2.0-py3-none-any/other/__init__.py", "");
     let answer = resolve("python", &tree, &cache, &["other"], &environment);
     assert_eq!(answer.one()["version"], "2.0");
@@ -279,7 +280,9 @@ fn rust_gets_a_crate_from_the_registry() {
     assert_eq!(answer.one()["version"], "1.0.0");
     assert_eq!(answer.read("src/lib.rs"), "// 1.0.0");
     // The lock file decides the version.
-    tree.file("Cargo.lock", "[[package]]\nname = \"demo\"\nversion = \"0.9.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n");
+    tree.file("Cargo.toml", "[package]\nname = \"app\"\n[dependencies]\ndemo = \"0.9\"\n");
+    tree.file("Cargo.lock", "[[package]]\nname = \"demo\"\nversion = \"0.9.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"0a1b\"\n");
+    cargo.file("registry/index/index.crates.io-1/.cache/de/mo/demo", "0a1b");
     assert_eq!(resolve("rust", &tree, &cache, &["demo"], &environment).read("src/lib.rs"), "// 0.9.0");
     // A crate that Cargo has unpacked already needs no download.
     cargo.file("registry/src/index.crates.io-1/demo-0.8.0/src/lib.rs", "// local");
@@ -309,7 +312,7 @@ fn go_gets_a_module_from_the_proxy() {
     let project = Folder::new("scratchcrew-registry");
     project.file("go.mod", "module app\n\ngo 1.22\n\nrequire example.org/lib/v2 v2.0.0\n");
     let refused = resolve("go", &project, &cache, &["example.org/lib"], &environment);
-    assert!(!refused.ok && refused.errors.contains("the registry was not asked for it"), "{}", refused.errors);
+    assert!(!refused.ok && refused.errors.contains("no public registry was asked for"), "{}", refused.errors);
     modules.file("cache/download/sumdb/sum.golang.org/lookup/example.org/lib/v2@v2.0.0", "");
     assert_eq!(resolve("go", &project, &cache, &["example.org/lib"], &environment).one()["name"], "example.org/lib/v2");
     // A package path leads to its module, and a major version to the path with it.
@@ -319,7 +322,9 @@ fn go_gets_a_module_from_the_proxy() {
     assert_eq!(answer.read("lib.go"), "package lib // v2");
     // A zip that does not match go.sum of the project is refused.
     let other = Folder::new("scratchcrew-registry");
+    other.file("go.mod", "module app\n\ngo 1.22\n");
     other.file("go.sum", "example.org/lib v1.2.0 h1:AAAA=\n");
+    modules.file("cache/download/sumdb/sum.golang.org/lookup/example.org/lib@v1.2.0", "");
     let answer = resolve("go", &other, &Folder::new("scratchcrew-registry"), &["example.org/lib@v1.2.0"], &environment);
     assert!(!answer.ok && answer.errors.contains("does not match go.sum"), "{}", answer.errors);
     let answer = resolve("go", &tree, &cache, &["example.org/absent"], &environment);

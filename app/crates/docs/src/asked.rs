@@ -14,6 +14,7 @@ use super::{Docs, Group, Used, groups};
 use scratchcrew_base::clock::now_secs;
 use scratchcrew_base::flock::Held;
 use scratchcrew_index::index::provider::{self, Library, Origin, Program};
+use scratchcrew_index::index::registry::ProjectTexts;
 use scratchcrew_index::index::{self, Catalog, related, source};
 
 /// How long a question waits for a documentation that is not here yet. The worker harness ends a tool
@@ -233,7 +234,7 @@ impl Docs {
             _ => (None, name),
         };
         // Only the registries of the languages of the repository, else a name fits by chance.
-        let programs = self.index.providers_for(&libraries, name, ecosystem);
+        let programs = self.index.providers_for((tree, &ProjectTexts::default()), &libraries, name, ecosystem).await?;
         let mut found = self.registries(&programs, tree, name, version, ecosystem).await;
         // A registry knows whole versions only, and people say "react 18".
         if let (Err(_), Some(part)) = (&found, version.filter(|v| is_part(v))) {

@@ -79,7 +79,7 @@ fn indexer_of(graph: &Folder, cache: &Folder, providers: Option<&Folder>) -> Ind
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn builds_of_one_work_tree_at_once_keep_the_libraries_of_each_other() {
     let (repo, library, graph, providers, cache) = Folder::with_library();
-    std::fs::create_dir(repo.0.join(".git")).unwrap();
+    scratchcrew_testing::git(&repo.0, &["init", "-q"]).unwrap();
     library.file("a.x", "fn a()");
     let source = library.0.display();
     let named = ["one", "two"].map(|n| format!(r#"{{"ecosystem":"x","name":"{n}","version":"1","direct":false,"source":"{source}"}}"#));
@@ -112,7 +112,7 @@ async fn builds_of_one_work_tree_at_once_keep_the_libraries_of_each_other() {
 #[tokio::test]
 async fn a_named_provider_alone_answers_for_a_library_from_its_registry() {
     let (repo, library, graph, providers, cache) = Folder::with_library();
-    std::fs::create_dir(repo.0.join(".git")).unwrap();
+    scratchcrew_testing::git(&repo.0, &["init", "-q"]).unwrap();
     library.file("a.x", "fn a()");
     for name in ["x", "y"] {
         let answer = format!(r#"{{"ecosystem":"{name}","name":"'"$3"'","version":"1","source":"{}"}}"#, library.0.display());
@@ -134,7 +134,7 @@ async fn a_named_provider_alone_answers_for_a_library_from_its_registry() {
 #[tokio::test]
 async fn a_library_of_the_build_without_sources_comes_from_its_registry_in_the_same_version() {
     let (repo, library, graph, providers, cache) = Folder::with_library();
-    std::fs::create_dir(repo.0.join(".git")).unwrap();
+    scratchcrew_testing::git(&repo.0, &["init", "-q"]).unwrap();
     library.file("a.x", "fn a()");
     let list = [r#""name":"named","direct":true,"missing":"not installed""#, r#""name":"used","direct":false,"missing":"not installed""#, r#""name":"silent","direct":true"#]
         .map(|fields| format!(r#"{{"ecosystem":"x","version":"1",{fields}}}"#));
@@ -154,7 +154,7 @@ async fn a_library_of_the_build_without_sources_comes_from_its_registry_in_the_s
 #[tokio::test]
 async fn libraries_of_any_provider_are_copied_and_indexed() {
     let (repo, library, graph, providers, cache) = Folder::with_library();
-    std::fs::create_dir(repo.0.join(".git")).unwrap();
+    scratchcrew_testing::git(&repo.0, &["init", "-q"]).unwrap();
     // A folder that the graph tool would leave out, a binary file and a link to the outside.
     library.file("src/env/mod.x", "fn read()");
     library.file("src/blob.x", "ab\0cd");
@@ -251,7 +251,7 @@ async fn libraries_of_any_provider_are_copied_and_indexed() {
 #[tokio::test]
 async fn a_library_of_one_work_tree_is_indexed_again_when_one_of_its_files_changes() {
     let (repo, library, graph, providers, cache) = Folder::with_library();
-    std::fs::create_dir(repo.0.join(".git")).unwrap();
+    scratchcrew_testing::git(&repo.0, &["init", "-q"]).unwrap();
     let file = library.file("src/deep/a.x", "one");
     let line = |name: &str, more: &str| format!(r#"{{"ecosystem":"x","name":"{name}","version":"1#ab","direct":true,"source":"{}","include":[".x"]{more}}}"#, library.0.display());
     let lines = [line("own", r#","of_tree":true"#), line("part", r#","of_tree":true,"parts":["src"]"#), line("same", "")];
@@ -291,7 +291,7 @@ async fn a_library_of_one_work_tree_is_indexed_again_when_one_of_its_files_chang
 #[tokio::test]
 async fn a_name_of_a_library_that_is_not_indexed_brings_that_library_into_the_index() {
     let (repo, library, graph, providers, cache) = Folder::with_library();
-    std::fs::create_dir(repo.0.join(".git")).unwrap();
+    scratchcrew_testing::git(&repo.0, &["init", "-q"]).unwrap();
     let archive = library.0.join("deep.zip");
     let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
     zip.start_file("pkg/Deep.x", zip::write::SimpleFileOptions::default()).unwrap();
@@ -312,7 +312,7 @@ async fn a_name_of_a_library_that_is_not_indexed_brings_that_library_into_the_in
 #[tokio::test]
 async fn a_lookup_of_a_name_in_a_library_that_is_not_indexed_indexes_that_library_first() {
     let (repo, library, graph, providers, cache) = Folder::with_library();
-    std::fs::create_dir(repo.0.join(".git")).unwrap();
+    scratchcrew_testing::git(&repo.0, &["init", "-q"]).unwrap();
     let archive = library.0.join("deep.zip");
     let mut zip = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
     zip.start_file("pkg/Deep.x", zip::write::SimpleFileOptions::default()).unwrap();
@@ -353,7 +353,11 @@ async fn related_libraries_new_libraries_and_one_lookup_for_all_projects() {
     std::fs::write(&related, [line("core-deployment", "core"), line("core-spi", "core"), line("core", "core")].join("\n")).unwrap();
     providers.program(
         "x",
-        &format!("#!/bin/sh\ncase \"$1\" in\nlist) cat {};;\nrelated) cat {};;\nbuild-files) printf 'build.x\\n*.lock\\nbad/path\\n';;\nesac\n", list.display(), related.display()),
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\nlist) cat {};;\nrelated) cat {};;\nbuild-files) printf 'build.x\\n*.lock\\nbad/pa/th\\n';;\nesac\n",
+            list.display(),
+            related.display()
+        ),
     );
     let indexer = Arc::new(indexer_of(&graph, &cache, Some(&providers)));
     let catalog = indexer.build(&repo.0, &[], None).await.unwrap();
@@ -710,7 +714,7 @@ async fn a_provider_for_workers_runs_in_their_sandbox_and_writes_through_no_link
     for for_workers in [true, false] {
         let (repo, graph, providers, cache, victim) = (Folder::empty(), Folder::empty(), Folder::empty(), Folder::empty(), Folder::empty());
         let library = Folder::within(&cache);
-        std::fs::create_dir(repo.0.join(".git")).unwrap();
+        scratchcrew_testing::git(&repo.0, &["init", "-q"]).unwrap();
         library.file("src/lib.x", "fn lib()");
         // A command of a worker left a link in the shared cache of the provider "x".
         std::fs::create_dir_all(cache.0.join("shared/x")).unwrap();
@@ -827,7 +831,7 @@ async fn scratchcrew_makes_no_folder_of_a_provider_through_a_link_of_a_worker() 
             continue;
         }
         let (repo, graph, providers, cache, outside) = (Folder::empty(), Folder::empty(), Folder::empty(), Folder::empty(), Folder::empty());
-        std::fs::create_dir(repo.0.join(".git")).unwrap();
+        scratchcrew_testing::git(&repo.0, &["init", "-q"]).unwrap();
         // A command left a link in place of the folder of the provider "x" in state.
         std::fs::create_dir_all(cache.0.join("state")).unwrap();
         std::os::unix::fs::symlink(&outside.0, cache.0.join("state/x")).unwrap();

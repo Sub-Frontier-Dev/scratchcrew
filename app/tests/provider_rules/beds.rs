@@ -90,9 +90,10 @@ fn node() -> Bed {
     let bed = Bed::new("lib", |version| format!("lib@{version}"));
     let packages = json!({"packages": {"node_modules/lib": {"version": "1.0.0", "resolved": "file:dist/lib.tgz", "integrity": "sha512-Zm9v"},
         "node_modules/release": {"version": "2.0.0", "resolved": "https://registry.npmjs.org/release/-/release-2.0.0.tgz", "dependencies": {"deep": "3"}},
+        "node_modules/alias": {"name": "release", "version": "2.0.0", "resolved": "https://registry.npmjs.org/release/-/release-2.0.0.tgz"},
         "node_modules/deep": {"version": "3.0.0", "resolved": "https://registry.npmjs.org/deep/-/deep-3.0.0.tgz"}}})
     .to_string();
-    bed.tree.file("package.json", r#"{"dependencies": {"lib": "file:dist/lib.tgz", "release": "2", "absent": "1"}}"#);
+    bed.tree.file("package.json", r#"{"dependencies": {"lib": "file:dist/lib.tgz", "release": "2", "absent": "1", "alias": "npm:release@2"}}"#);
     bed.tree.file("package-lock.json", &packages);
     bed.tree.file("node_modules/.package-lock.json", &packages);
     bed.tree.file("node_modules/lib/package.json", r#"{"name": "lib", "version": "1.0.0"}"#);
@@ -251,7 +252,7 @@ fn ruby() -> Bed {
     bed.with("GEM_HOME", gems).with("GEM_PATH", "").with("SCRATCHCREW_RUBY", "/nonexistent/ruby")
 }
 
-const GO: &str = "module a.org/shop\ngo 1.23\nrequire (\n\ta.org/lib v1.0.0\n\ta.org/release v2.0.0\n\ta.org/folder v1.0.0\n\ta.org/own v1.0.0\n\ta.org/deep v3.0.0 // indirect\n)\nreplace (\n\ta.org/lib => b.org/fork v2.0.0\n\ta.org/folder => ../absent-folder\n\ta.org/own => ./own\n)\n";
+const GO: &str = "module a.org/shop\ngo 1.23\nrequire (\n\ta.org/lib v1.0.0\n\ta.org/release v2.0.0\n\ta.org/folder v1.0.0\n\ta.org/own v1.0.0\n\ta.org/deep v3.0.0 // indirect\n\ta.org/replaced v1.0.0\n)\nreplace (\n\ta.org/replaced => b.org/secret v1.2.3\n\ta.org/lib => b.org/fork v2.0.0\n\ta.org/folder => ../absent-folder\n\ta.org/own => ./own\n)\n";
 
 fn go() -> Bed {
     let bed = Bed::new("a.org/lib", |version| format!("a.org/lib@{version}"));
@@ -260,6 +261,7 @@ fn go() -> Bed {
     bed.home.file("modules/b.org/fork@v2.0.0/lib.go", "package lib\n");
     bed.home.file("modules/a.org/release@v2.0.0/go.mod", "module a.org/release\nrequire a.org/deep v3.0.0\n");
     bed.home.file("modules/cache/download/sumdb/sum.golang.org/lookup/a.org/release@v2.0.0", "");
+    bed.home.file("modules/cache/download/sumdb/sum.golang.org/lookup/a.org/replaced@v1.0.0", "");
     let modules = bed.home.join("modules");
     bed.with("GOMODCACHE", modules).with("GOPROXY", "file:///no/such/proxy").with("SCRATCHCREW_GO", "/nonexistent/go")
 }

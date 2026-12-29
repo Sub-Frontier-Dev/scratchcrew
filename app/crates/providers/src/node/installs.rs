@@ -12,6 +12,7 @@ use super::SKIP;
 use crate::edited::{self, Edits};
 use crate::exact::Exact;
 use crate::files;
+use anyhow::Result;
 use records::{Known, Source};
 use scratchcrew_index::index::provider::Library;
 
@@ -43,7 +44,7 @@ impl Installs {
         let Some((root, install, at)) = self.install_of([place, folder], tree) else { return of_version(of_tree()) };
         let exact = match install.source(at, name, version) {
             Some(Source::Release) => Exact::release(version),
-            Some(Source::Unnamed { content }) => Exact { public: content.as_ref().is_some_and(|content| records::is_in_metadata(name, content)), ..Exact::release(version) },
+            Some(source @ Source::Unnamed { .. }) => Exact { public: source.is_public(name), ..Exact::release(version) },
             Some(Source::Other { content, .. }) => Exact::marked(version, content.as_deref(), &folder.to_string_lossy(), tree),
             None => return of_version(of_tree()),
         };
@@ -68,17 +69,19 @@ impl Installs {
     }
 }
 
-/// True if the lock file at the top of a project names the public registry for a package that is not
-/// installed, in each version of it.
-pub(super) fn is_locked_release(root: &Path, name: &str) -> bool {
-    let locked = records::locked(root);
-    let mut same = locked.iter().filter(|known| known.name == name).peekable();
-    same.peek().is_some() && same.all(|known| known.source == Source::Release)
-}
-
-/// The names of the packages in the lock files of a project that no lock file has from the public registry.
-pub(super) fn not_public(root: &Path) -> BTreeSet<String> {
-    records::names(root).into_iter().filter(|name| !is_locked_release(root, name)).collect()
+/// The names of the packages in the lock files and in the installs of a project: first those that have a proof for each
+/// package of that name, then the others. `packages` are the folders with a manifest, where an install can lie.
+pub(super) fn names(tree: &Path, packages: &[PathBuf]) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
+    let locks = files::of_project(tree, &SKIP, files::DEPTH, &records::is_lock)?;
+    let roots: BTreeSet<&Path> = locks.iter().filter_map(|lock| lock.parent()).chain(packages.iter().map(PathBuf::as_path).filter(|folder| records::is_install(folder))).collect();
+    let known: BTreeSet<Known> = roots.into_iter().flat_map(|root| records::locked(root).into_iter().chain(records::read(root).into_iter().flatten())).collect();
+    let (mut public, mut private) = (BTreeSet::new(), BTreeSet::new());
+    for Known { name, source, .. } in known {
+        let names = if source.is_public(&name) { &mut public } else { &mut private };
+        names.insert(name);
+    }
+    public.retain(|name| !private.contains(name));
+    Ok((public, private))
 }
 
 /// The folders outside of a project that say which packages are public.

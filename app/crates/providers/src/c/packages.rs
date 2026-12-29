@@ -26,7 +26,7 @@ pub(super) struct Run<'a> {
 #[derive(Default)]
 pub(super) struct Packages {
     pub(super) fetched: Vec<Fetched>,
-    /// The names of what is no library with sources, such as a tool of the build: see [`super::names`].
+    /// The names of what is no library with sources, such as a tool of the build: see `Library::unlisted`.
     pub(super) unlisted: Vec<String>,
     /// Why libraries are missing in it.
     pub(super) gaps: Vec<String>,

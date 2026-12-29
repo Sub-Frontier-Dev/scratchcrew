@@ -13,7 +13,7 @@ use toml::{Table, Value};
 
 use super::exact::{Exact, is_digest, is_in_index, is_meant, may_ask_registry};
 use super::registry::{self, Address, Checksum};
-use super::{Owners, Place, Provider, add_unlisted, build_image, files, is_word, origin, set, strings, tool};
+use super::{Owners, Place, Provider, build_image, files, is_word, origin, set, strings, tool};
 use scratchcrew_index::index::provider::{Library, Origin};
 use scratchcrew_index::index::{read_json, write_json};
 
@@ -131,19 +131,6 @@ fn named(manifests: &[PathBuf]) -> (BTreeSet<String>, BTreeSet<String>) {
         named.insert(name.to_string());
     });
     (named, own)
-}
-
-/// The crates that a manifest takes from another place than crates.io: another registry, a repository or a folder.
-/// Without an entry in a lock file, nothing else says so.
-fn from_elsewhere(manifests: &[PathBuf]) -> BTreeSet<String> {
-    let is_elsewhere = |value: &Value| ["registry", "registry-index", "git", "path"].iter().any(|field| value.get(field).is_some());
-    let mut found = BTreeSet::new();
-    each_dependency(manifests, &mut |name, value| {
-        if is_elsewhere(value) {
-            found.insert(name.to_string());
-        }
-    });
-    found
 }
 
 /// Calls `take` with the name and the value of each dependency of the manifests.
@@ -474,7 +461,7 @@ impl Provider for Rust {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "rust-toolchain", ".cargo/config.toml", ".cargo/config"]
+        &["Cargo.toml", "Cargo.lock", ".cargo/config.toml", ".cargo/config", "rust-toolchain.toml", "rust-toolchain"]
     }
 
     fn build_files_not_in(&self) -> &'static [&'static str] {
@@ -497,8 +484,6 @@ impl Provider for Rust {
         for package in locked(&at.tree)?.iter().filter(|p| !own.contains(&p.name)) {
             found.push(library_of(&at.tree, package, named.contains(&package.name), None, &seen)?);
         }
-        // A crate that Cargo did not lock yet is in the manifest only.
-        add_unlisted(self, &mut found, from_elsewhere(&manifests).into_iter().chain(own).chain(named));
         Ok(found)
     }
 
@@ -561,7 +546,7 @@ impl Provider for Rust {
                 None => place("cache", &format!("{folder}.crate")).map(|archive| registry::unpack(&archive, &cache.join(&folder), 1, registry::LARGEST_SOURCE)).transpose()?,
             };
             if source.is_some() {
-                return Ok(Some(Library { source, public: !at.is_private, ..library(name, version) }));
+                return Ok(Some(Library { source, public: !at.is_private(), ..library(name, version) }));
             }
         }
         may_ask_registry(at, name, asked)?;

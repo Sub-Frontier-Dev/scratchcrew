@@ -36,7 +36,8 @@ impl Modules {
         }
         // A caller can know the code by the name of the module that replaces this one.
         let other = if let Code::Cached { path, .. } = &module.code { Some(path).filter(|path| **path != module.name) } else { None };
-        let public = self.is_release(&module.name, &module.version);
+        // The name of the module and the one of its code both go out, so both need a proof.
+        let public = self.is_release(&module.name, &module.version) && other.is_none_or(|path| self.is_release(path, module.code_version()));
         let about =
             |exact: Exact| Library { direct: module.direct, of_tree: exact.of_tree, public, names: other.cloned().into_iter().collect(), ..library(&module.name, &exact.version) };
         let missing = |exact: Exact, why: String| Library { missing: Some(why), ..about(exact) };
@@ -72,12 +73,9 @@ impl Modules {
         safe_path(name) && safe(version) && self.cache.join("cache/download/sumdb/sum.golang.org/lookup").join(cached(name, version)).is_file()
     }
 
-    /// The names that `list` does not have: the modules of the repository itself, and those that only a
-    /// `go.sum` has.
-    pub(super) fn unlisted(&self) -> impl Iterator<Item = String> + '_ {
-        let own = self.all.iter().filter(|module| matches!(module.code, Code::Own(_))).map(|module| &module.name);
-        let is_public = |name: &String| self.sums.iter().any(|[summed, version, _]| summed == name && self.is_release(name, version));
-        own.chain(self.sums.iter().map(|[name, ..]| name).filter(move |name| !is_public(name))).cloned()
+    /// The modules of the public registry that only a `go.sum` names.
+    pub(super) fn proven(&self) -> impl Iterator<Item = String> + '_ {
+        self.sums.iter().filter(|[name, version, _]| self.is_release(name, version)).map(|[name, ..]| name.clone())
     }
 
     /// A version of a module names one content, which Go compares with `go.sum`. Under the name of another

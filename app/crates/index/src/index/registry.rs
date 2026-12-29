@@ -2,13 +2,15 @@
 //! sources, comes from the registry of its language when a caller asks for it by name. This module also
 //! owns the rule which names of libraries may leave the computer.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{Result, bail};
 
 use super::asked::Unknown;
-use super::provider::{self, Library, Origin, Program, folded, is_name_of};
+use super::build_files::is_named;
+use super::project_names::{HELP, Texts};
+use super::provider::{self, BuildFiles, Library, Origin, Program, folded, is_name_of};
 use super::{Entry, Indexer, entry_of, has_sources, short, unlisted};
 
 impl Indexer {
@@ -25,12 +27,13 @@ impl Indexer {
     ) -> Result<(Vec<BTreeSet<String>>, Vec<Option<String>>)> {
         let mut fetched: Vec<BTreeSet<String>> = vec![BTreeSet::new(); wanted.len()];
         let mut registry: Vec<Option<String>> = vec![None; wanted.len()];
+        let texts = ProjectTexts::default();
         for ((name, fetched), registry) in wanted.iter().zip(&mut fetched).zip(&mut registry) {
             let listed = libraries.iter().filter(|l| l.is_library() && l.matches(name)).count();
             if libraries.iter().any(|l| l.is_library() && l.matches(name) && has_sources(l)) {
                 continue;
             }
-            match self.ask_registries(tree, libraries, name, only).await {
+            match self.ask_registries((tree, &texts), libraries, name, only).await {
                 Ok(found) => {
                     for library in found {
                         fetched.insert(library.project());
@@ -41,7 +44,7 @@ impl Indexer {
                 }
                 Err(e) if listed > 0 => *registry = Some(short(&format!("{e:#}"))),
                 Err(e) => {
-                    let text = format!("no package registry gives the library \"{name}\": {e:#}. The repository does not use it either.\n{}", absent(managed, name));
+                    let text = format!("no package registry gives the library \"{name}\": {e:#}.\n{}", absent(managed, name));
                     return Err(Unknown { name: name.clone(), text }.into());
                 }
             }
@@ -49,43 +52,92 @@ impl Indexer {
         Ok((fetched, registry))
     }
 
-    /// The providers to ask about a library. A library of the repository that is not known to be public
-    /// goes only to its own provider, as each other one could ask its registry for the name. Else these are
+    /// The providers to ask about a library. A name of the repository that is not known to be public goes only to
+    /// the providers that know it from there, as each other one could ask its registry for it. Else these are
     /// the providers of the languages of the repository, or all for one without libraries. With an `ecosystem`,
-    /// only a provider that can have its libraries counts.
-    pub fn providers_for(&self, libraries: &[Library], name: &str, ecosystem: Option<&str>) -> Vec<Program> {
+    /// only a provider that can have its libraries counts. An error says why no provider may get the name.
+    pub async fn providers_for(&self, (tree, texts): (&Path, &ProjectTexts), libraries: &[Library], name: &str, ecosystem: Option<&str>) -> Result<Vec<Program>> {
         let mut all = self.providers.find();
         all.retain(|program| ecosystem.is_none_or(|ecosystem| program.can_have(ecosystem)));
-        let mut meant = provider::meant(libraries, name);
-        meant.retain(|library| ecosystem.is_none_or(|ecosystem| ecosystem == library.ecosystem));
-        if meant.iter().any(|library| !library.public) {
-            all.retain(|program| meant.iter().any(|library| library.provider.as_ref() == Some(program)));
-            return all;
+        let Allowed { programs, is_kept } = self.allowed((tree, texts), libraries, name, all).await?;
+        if is_kept || ecosystem.is_some() {
+            return Ok(programs);
         }
-        if ecosystem.is_some() {
-            return all;
+        let used: Vec<Program> = programs.iter().filter(|p| libraries.iter().any(|l| l.provider.as_ref() == Some(*p))).cloned().collect();
+        Ok(if used.is_empty() { programs } else { used })
+    }
+
+    /// Those of `programs` that may get a name.
+    async fn allowed(&self, (tree, texts): (&Path, &ProjectTexts), libraries: &[Library], name: &str, mut programs: Vec<Program>) -> Result<Allowed> {
+        let meant = provider::meant(libraries, name);
+        let why = if meant.is_empty() {
+            let (patterns, texts) = texts.0.get_or_init(|| self.texts(tree)).await;
+            let stands = texts.holding(name);
+            let Some(why) = stands.reason(name) else { return Ok(Allowed { programs, is_kept: false }) };
+            let holds = |patterns: &[BuildFiles]| stands.holders.iter().any(|holder| is_named(patterns, &holder.of));
+            programs.retain(|program| patterns.iter().any(|(known, patterns)| known == program && holds(patterns)));
+            why
+        } else {
+            let is_public = meant.iter().all(|library| library.public);
+            // The end of a public name can be the whole name of a private library of another language.
+            if is_public && meant.iter().any(|library| library.is_named(name)) {
+                return Ok(Allowed { programs, is_kept: false });
+            }
+            programs.retain(|program| meant.iter().any(|library| library.provider.as_ref() == Some(program)));
+            format!("the repository has {name}, and nothing on this computer says that it is public")
+        };
+        if programs.is_empty() {
+            bail!("no public registry was asked for {name}: {why}. {HELP}");
         }
-        let used: Vec<Program> = all.iter().filter(|p| libraries.iter().any(|l| l.provider.as_ref() == Some(*p))).cloned().collect();
-        if used.is_empty() { all } else { used }
+        Ok(Allowed { programs, is_kept: true })
+    }
+
+    async fn texts(&self, tree: &Path) -> (OfProviders, Texts) {
+        let patterns = self.patterns_of_providers(tree).await;
+        let texts = Texts::of(tree, &patterns.iter().flat_map(|(_, patterns)| patterns.iter().cloned()).collect::<Vec<_>>());
+        (patterns, texts)
+    }
+
+    async fn patterns_of_providers(&self, tree: &Path) -> OfProviders {
+        let mut all = Vec::new();
+        for program in self.providers.find() {
+            // The call prints fixed patterns and opens no folder of packages, so it asks for none.
+            match provider::build_files(&program, &self.plain_call(&program, tree, None)).await {
+                Ok(patterns) => all.push((program, patterns)),
+                Err(e) => tracing::debug!("provider {} names no build files: {e:#}", program.name()),
+            }
+        }
+        all
+    }
+
+    /// The name patterns of the build files of all providers.
+    pub async fn build_file_patterns(&self, tree: &Path) -> Vec<BuildFiles> {
+        let mut patterns: Vec<BuildFiles> = self.patterns_of_providers(tree).await.into_iter().flat_map(|(_, patterns)| patterns).collect();
+        patterns.sort();
+        patterns.dedup();
+        patterns
     }
 
     /// Ask the providers to get one library from its package registry. `wanted` is a
     /// name, or a name and a version with a space between them. The provider `only` answers if
     /// the caller names one, else the providers of the languages of this repository, and if it
     /// has none, all providers.
-    async fn ask_registries(&self, tree: &Path, libraries: &[Library], wanted: &str, only: Option<&str>) -> Result<Vec<Library>> {
+    async fn ask_registries(&self, (tree, texts): (&Path, &ProjectTexts), libraries: &[Library], wanted: &str, only: Option<&str>) -> Result<Vec<Library>> {
         let mut words = wanted.split_whitespace();
         let (name, version) = (words.next().unwrap_or_default(), words.next());
         if name.is_empty() || words.next().is_some() {
             bail!("give one library name, and its version after a space if you want one");
         }
         let asked = match only {
-            Some(only) => self.providers.find().into_iter().filter(|p| p.name() == only).collect(),
-            None => self.providers_for(libraries, name, None),
+            Some(only) => {
+                let named: Vec<Program> = self.providers.find().into_iter().filter(|p| p.name() == only).collect();
+                if named.is_empty() {
+                    bail!("no provider is named {only}");
+                }
+                self.allowed((tree, texts), libraries, name, named).await?.programs
+            }
+            None => self.providers_for((tree, texts), libraries, name, None).await?,
         };
-        if asked.is_empty() {
-            bail!("no provider is named {}", only.unwrap_or_default());
-        }
         let (mut found, mut failed) = (Vec::new(), Vec::new());
         for program in &asked {
             let who = program.name();
@@ -124,13 +176,28 @@ pub(super) fn absent(managed: &BTreeSet<String>, name: &str) -> String {
 /// Whether a library that the project has came from the public registry of its language, as far as its
 /// lists say so. None if the project does not have it. One entry of unknown source is enough for a no, and
 /// an unlisted name is one.
-fn used_from_public(entries: &[Entry], unlisted: &BTreeSet<String>, library: &Origin) -> Option<bool> {
+fn used_from_public(entries: &[Entry], names: &BTreeMap<String, bool>, library: &Origin) -> Option<bool> {
     let same = |entry: &&Entry| !entry.resolved && entry.ecosystem == library.ecosystem && folded(&entry.name) == folded(&library.name);
-    let mut used = entries.iter().filter(same).peekable();
-    if used.peek().is_none() {
-        return unlisted.iter().any(|name| is_name_of(&library.name, name)).then_some(false);
-    }
-    Some(used.all(|entry| entry.public))
+    let listed = entries.iter().filter(same).map(|entry| entry.public);
+    let unlisted = names.iter().filter(|(name, _)| is_name_of(&library.name, name)).map(|(_, public)| *public);
+    let mut proofs = listed.chain(unlisted).peekable();
+    proofs.peek()?;
+    Some(proofs.all(|is_public| is_public))
+}
+
+/// The files of a repository that can hold a name, with the patterns of each provider. They are read once for all
+/// names, and only if the list of libraries does not have one.
+#[derive(Default)]
+pub struct ProjectTexts(tokio::sync::OnceCell<(OfProviders, Texts)>);
+
+/// The patterns of the build files of each provider.
+type OfProviders = Vec<(Program, Vec<BuildFiles>)>;
+
+/// The providers that may get a name.
+struct Allowed {
+    programs: Vec<Program>,
+    /// The repository has the name, and nothing says that it is public.
+    is_kept: bool,
 }
 
 impl Indexer {
@@ -139,9 +206,12 @@ impl Indexer {
     /// learn the name of an internal package. The caller names any other library itself, so a registry
     /// may learn it.
     pub async fn is_public(&self, tree: &Path, library: &Origin) -> bool {
-        let Some((entries, unlisted)) = self.entries_now(tree).await else { return false };
-        if let Some(is_public) = used_from_public(&entries, &unlisted, library) {
+        let Some((entries, names)) = self.entries_now(tree).await else { return false };
+        if let Some(is_public) = used_from_public(&entries, &names, library) {
             return is_public;
+        }
+        if !self.texts(tree).await.1.holding(&library.name).holders.is_empty() {
+            return false;
         }
         for program in self.providers.find() {
             // A registry that does not answer says nothing, so the name stays here.
@@ -154,10 +224,10 @@ impl Indexer {
 
     /// The libraries of the project as its build files are now, and the unlisted names. None if a provider
     /// fails, as its libraries are not known then.
-    async fn entries_now(&self, tree: &Path) -> Option<(Vec<Entry>, BTreeSet<String>)> {
+    async fn entries_now(&self, tree: &Path) -> Option<(Vec<Entry>, BTreeMap<String, bool>)> {
         let key = self.list_key(tree).await;
         if let Some(catalog) = self.catalog(tree).filter(|catalog| key.is_some() && catalog.build_files == key && catalog.problems.is_empty()) {
-            return Some((catalog.libraries, catalog.unlisted));
+            return Some((catalog.libraries, catalog.names));
         }
         let (libraries, problems) = self.libraries(tree, None).await;
         problems.is_empty().then(|| (libraries.iter().map(entry_of).collect(), unlisted(&libraries)))
@@ -168,6 +238,7 @@ impl Indexer {
 mod tests {
     use super::super::provider::{BuiltIn, Providers};
     use super::*;
+    use scratchcrew_testing::Folder;
 
     #[test]
     fn only_a_library_that_its_list_calls_public_is_public() {
@@ -184,17 +255,17 @@ mod tests {
             ("x", "other.secret", Some(false)),
         ] {
             let library = Origin { ecosystem: ecosystem.into(), name: name.into(), ..Default::default() };
-            assert_eq!(used_from_public(&entries, &["Other-Secret".to_string()].into(), &library), public, "{ecosystem} {name}");
+            assert_eq!(used_from_public(&entries, &[("Other-Secret".to_string(), false)].into(), &library), public, "{ecosystem} {name}");
         }
     }
 
     /// Each provider asks the registry of its own language, so the name of a private library must not reach the
     /// provider of another one.
-    #[test]
-    fn a_library_that_is_not_known_to_be_public_goes_only_to_its_own_provider() {
-        let built_in = |name, registry| BuiltIn {
+    #[tokio::test]
+    async fn a_library_that_is_not_known_to_be_public_goes_only_to_its_own_provider() {
+        let built_in = |name, registry, build_files| BuiltIn {
             name,
-            build_files: &[],
+            build_files,
             not_in: &[],
             depth: 4,
             marks: &[],
@@ -204,30 +275,52 @@ mod tests {
             names_uses: false,
             registry: Some(registry),
         };
-        let (node, python) = (built_in("node", "npm"), built_in("python", "python"));
+        let (node, python) = (built_in("node", "npm", &["package.json"]), built_in("python", "python", &["pyproject.toml", "*.lock"]));
         let providers = Providers { built_in: vec![node, python], folders: Vec::new() };
         let indexer = Indexer { providers, ..Indexer::plain("tool".into(), "cache".into()) };
+        let tree = Folder::new("scratchcrew-allowed");
+        tree.file("package.json", "{\"dependencies\": {\"corp-file\": \"1\", \"both\": \"1\", \"open\": \"1\",}");
+        tree.file("pyproject.toml", "corp--python both corp-secret");
         let library = |provider, name: &str, public| Library { ecosystem: "x".into(), name: name.into(), public, provider: Some(Program::BuiltIn(provider)), ..Default::default() };
         let libraries = [
-            Library { ecosystem: "npm".into(), unlisted: vec!["@corp/hidden".into()], ..library(node, "corp-secret", false) },
+            Library { unlisted: vec!["@corp/hidden".into()], ..library(node, "corp-secret", false) },
+            Library { unlisted: vec!["proven".into()], ..library(node, "", true) },
             library(node, "open", true),
-            library(python, "other", true),
+            library(python, "group.other", true),
         ];
-        for (asked, ecosystem, names) in [
-            ("corp-secret", None, &["node"][..]),
-            ("Corp_Secret==2.0", None, &["node"]),
-            ("corp-secret/part", None, &["node"]),
-            ("@corp/hidden", None, &["node"]),
-            ("hidden@1.0", None, &["node"]),
-            ("corp-secret", Some("npm"), &["node"]),
-            ("corp-secret", Some("python"), &["python"]),
-            ("open", None, &["node", "python"]),
-            ("unused", None, &["node", "python"]),
-            ("unused", Some("python"), &["python"]),
+        let asked = async |name: &str, ecosystem| {
+            let found = indexer.providers_for((&tree.0, &ProjectTexts::default()), &libraries, name, ecosystem).await;
+            found.map(|programs| programs.iter().map(Program::name).collect::<Vec<_>>().join(" ")).unwrap_or_else(|e| e.to_string())
+        };
+        for (name, ecosystem, expected) in [
+            ("corp-secret", None, "node"),
+            ("Corp_Secret==2.0", None, "node"),
+            ("corp-secret/part", None, "node"),
+            ("@corp/hidden", None, "node"),
+            ("hidden@1.0", None, "node"),
+            ("corp-secret", Some("npm"), "node"),
+            ("open", None, "node python"),
+            ("open", Some("python"), "python"),
+            ("proven", None, "node python"),
+            ("other", None, "python"),
+            ("corp-file", None, "node"),
+            ("corp.python@1.0", None, "python"),
+            ("both", None, "node python"),
+            ("unused", None, "node python"),
+            ("unused", Some("python"), "python"),
         ] {
-            let found = indexer.providers_for(&libraries, asked, ecosystem);
-            let expected: Vec<Program> = [node, python].into_iter().filter(|p| names.contains(&p.name)).map(Program::BuiltIn).collect();
-            assert_eq!(found, expected, "{asked} {ecosystem:?}");
+            assert_eq!(asked(name, ecosystem).await, expected, "{name} {ecosystem:?}");
         }
+        for (name, ecosystem, why) in [
+            ("corp-secret", "python", "the repository has corp-secret"),
+            ("corp-file", "python", "package.json names corp-file"),
+            ("corp-python", "npm", "pyproject.toml names corp-python"),
+        ] {
+            assert!(asked(name, Some(ecosystem)).await.starts_with(&format!("no public registry was asked for {name}: {why}")), "{name} {ecosystem}");
+        }
+        std::os::unix::fs::symlink("/dev/null", tree.join("broken.lock")).unwrap();
+        assert_eq!(asked("unused", None).await, "python", "only the provider of a file that nobody can read");
+        assert!(asked("unused", Some("npm")).await.contains("broken.lock can name unused, but nobody can read the file"));
+        assert_eq!(asked("open", None).await, "node python", "a proof needs no other file");
     }
 }

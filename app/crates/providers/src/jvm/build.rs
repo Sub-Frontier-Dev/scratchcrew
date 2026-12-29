@@ -584,7 +584,7 @@ mod tests {
         std::fs::create_dir_all(&tree).unwrap();
         std::fs::create_dir_all(&state).unwrap();
         std::fs::write(tree.join("build.gradle.kts"), "plugins {}\n").unwrap();
-        let at = crate::Place { tree: tree.clone(), state, cache: root.0.join("cache"), build_in: Some(tree.clone()), is_private: false };
+        let at = crate::Place { tree: tree.clone(), state, cache: root.0.join("cache"), build_in: Some(tree.clone()), private: None };
         super::Build::keep_failure(super::Tool::Gradle, &tree, &at, "the build script fails at line 3", false);
         assert_eq!(super::Build::failed(super::Tool::Gradle, &tree, &at, false).as_deref(), Some("the build script fails at line 3"));
         std::fs::write(tree.join("build.gradle.kts"), "plugins { java }\n").unwrap();
@@ -600,8 +600,8 @@ mod tests {
         root.file("tree/settings.gradle.kts", "");
         root.file("tree/gradle/libs.versions.toml", "[libraries]\ncore = \"io.demo:core:1.0\"\n");
         std::fs::create_dir_all(root.0.join("state")).unwrap();
-        let at = crate::Place { tree: tree.clone(), state: root.0.join("state"), cache: root.0.join("cache"), build_in: None, is_private: false };
-        let is_private = |name: &str| at.about(&super::super::Jvm.list(&at).unwrap(), name).is_private;
+        let at = crate::Place { tree: tree.clone(), state: root.0.join("state"), cache: root.0.join("cache"), build_in: None, private: None };
+        let is_private = |name: &str| at.about(&super::super::Jvm, &super::super::Jvm.list(&at).unwrap(), name).is_private();
         assert!(is_private("io.demo:core"), "no build ran");
         for only_public in [true, false] {
             let build = super::Build { stamp: super::stamp(&tree).unwrap(), tree: tree.clone(), only_public, ..Default::default() };

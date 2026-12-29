@@ -422,7 +422,7 @@ impl Provider for Ruby {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["Gemfile", "Gemfile.lock", "gems.rb", "gems.locked", "*.gemspec", ".ruby-version", ".tool-versions"]
+        &["Gemfile*", "*.gemfile", "*.gemfile.lock", "gems.rb", "gems.locked", "*.gemspec", ".ruby-version", ".tool-versions"]
     }
 
     /// The parts of a Gemfile in files of their own.
@@ -464,8 +464,7 @@ impl Provider for Ruby {
         }
         let published = Published::kept(at);
         found.extend(gems.iter().flat_map(|gems| gems.project.gems().map(|gem| gems.library(gem))).map(|library| as_published(library, &published)));
-        let own = gems.iter().flat_map(|gems| gems.project.lock.gems().filter(|gem| gems.project.is_own(gem)).map(|gem| gem.name.clone()));
-        add_unlisted(self, &mut found, named(&at.tree)?.into_iter().chain(own).filter(|name| !published.has(name)));
+        add_unlisted(self, &mut found, true, named(&at.tree)?.into_iter().filter(|name| published.has(name)));
         Ok(found)
     }
 
@@ -550,9 +549,9 @@ impl Provider for Ruby {
         }
         let is_locked = locked.is_some();
         let wanted = locked.or_else(|| version.map(|v| released(v).to_string()));
-        let is_private = || Ok::<_, anyhow::Error>(at.is_private && !Published::kept(at).has(name) && !Published::now(at)?.has(name));
+        let is_public = || Ok::<_, anyhow::Error>(!at.is_private() || Published::kept(at).has(name) || Published::now(at)?.has(name));
         let from_public = || {
-            may_ask_registry(&Place { is_private: is_private()?, ..at.clone() }, name, version)?;
+            may_ask_registry(&at.unless(is_public()?), name, version)?;
             from_server(at, name, wanted.as_deref())
         };
         let served = match refusal {

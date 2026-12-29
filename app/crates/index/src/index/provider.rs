@@ -10,6 +10,7 @@ use std::process::Stdio;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use super::project_names::fold;
 use anyhow::{Context, Result, bail};
 use scratchcrew_base::paths::hash;
 use scratchcrew_sandbox::sandbox::absolute;
@@ -101,9 +102,9 @@ pub struct Library {
     /// with this list is not a library itself.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub manages: Vec<String>,
-    /// Names of libraries that the files of the project have and the list lacks, such as one that is not
-    /// installed, if nothing says that they are public. Any entry of the list can hold them, also one
-    /// without a name of its own, which is not a library. No registry and no service learns them.
+    /// Names of libraries of the project that the list lacks, such as those that only the build tool knows. The
+    /// field `public` of the entry holds for them too. Any entry can hold them, also one without a name of its
+    /// own, which is not a library. A name in a build file needs no entry: see `index::names`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unlisted: Vec<String>,
     /// The line that imports a name of this library, with the marks of docs/providers.md.
@@ -157,6 +158,13 @@ impl Library {
     }
 }
 
+impl Library {
+    /// True if a caller who writes `wanted` gives the whole name of this library, or another whole name of it.
+    pub(super) fn is_named(&self, wanted: &str) -> bool {
+        self.names.iter().chain([&self.name]).chain(&self.unlisted).any(|name| is_name_of(wanted, name))
+    }
+}
+
 /// The parts of a text from its start that can be the name of a library: a caller can write a version or a
 /// part of the library after the name, as in `name==2.0` or in the path of a package in a module.
 fn starts(wanted: &str) -> impl Iterator<Item = (&str, bool)> {
@@ -187,7 +195,7 @@ pub(super) fn is_name_of(wanted: &str, name: &str) -> bool {
 
 /// A name as two registries or two files of one project can write it.
 pub(super) fn folded(name: &str) -> String {
-    name.to_lowercase().replace(['_', '.', ':'], "-")
+    fold(&name.replace(':', "."))
 }
 
 /// A path without the major version at its end, such as `/v2`. A project can have two of them.
@@ -320,7 +328,7 @@ impl InstallNote {
 }
 
 /// The build files of one name pattern, such as `*.gradle.kts`, `Cargo.toml` or `.tool/settings.toml`. A `*`
-/// stands for any text.
+/// stands for any text. With `**/` after the folder, as in `buildSrc/**/*.kt`, each folder below it counts too.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct BuildFiles {
     pub name: String,
@@ -353,7 +361,11 @@ impl BuildFiles {
 
     /// The folder of the file, if the pattern names it, and the pattern of the file name.
     fn parts(&self) -> (Option<&str>, &str) {
-        self.name.split_once('/').map_or((None, self.name.as_str()), |(folder, name)| (Some(folder), name))
+        self.name.split_once('/').map_or((None, self.name.as_str()), |(folder, name)| (Some(folder), name.strip_prefix("**/").unwrap_or(name)))
+    }
+
+    fn is_deep(&self) -> bool {
+        self.name.split_once('/').is_some_and(|(_, name)| name.starts_with("**/"))
     }
 
     pub(super) fn folder(&self) -> Option<&str> {
@@ -365,11 +377,10 @@ impl BuildFiles {
         self.parts().1
     }
 
-    /// True for the pattern of a file name, or of one in a folder whose name starts with a dot. The walk
-    /// for build files enters such a folder only if a pattern names it, and each other folder in any case.
+    /// True for the pattern of a file name, or of one in a named folder.
     fn is_known(&self) -> bool {
         let (folder, name) = self.parts();
-        !name.is_empty() && !name.contains('/') && folder.is_none_or(|folder| folder.starts_with('.') && folder.chars().any(|c| c != '.'))
+        !name.is_empty() && !name.contains('/') && folder.is_none_or(|folder| folder.chars().any(|c| c != '.'))
     }
 
     /// True if a file in the folder `name` can count, which is `depth` folders below that of the repository.
@@ -377,21 +388,22 @@ impl BuildFiles {
         depth <= self.depth && !name.starts_with('.') && !self.not_in.iter().any(|not_in| not_in == name)
     }
 
-    /// True if the pattern names the file `name` in a folder with the name `folder`.
-    pub(super) fn names(&self, folder: Option<&str>, name: &str) -> bool {
+    /// True if the pattern names the file `name` that lies in `folders`, from the folder of the repository on.
+    pub(super) fn names(&self, folders: &[&str], name: &str) -> bool {
         let (wanted, pattern) = self.parts();
-        wanted.is_none_or(|wanted| folder == Some(wanted)) && glob(pattern.as_bytes(), name.as_bytes())
+        let is_in = wanted.is_none_or(|wanted| if self.is_deep() { folders.contains(&wanted) } else { folders.last() == Some(&wanted) });
+        is_in && glob(pattern.as_bytes(), name.as_bytes())
     }
 
     /// `path` starts at the folder of the repository.
     pub(super) fn holds(&self, path: &str) -> bool {
         let mut folders: Vec<&str> = path.split('/').collect();
         let name = folders.pop().unwrap_or(path);
-        if !self.names(folders.last().copied(), name) {
+        if !self.names(&folders, name) {
             return false;
         }
         // The pattern names its own folder, so the rules for the other folders do not concern it.
-        folders.truncate(folders.len() - usize::from(self.folder().is_some()));
+        folders.truncate(folders.len() - usize::from(self.folder().is_some() && !self.is_deep()));
         folders.iter().zip(1..).all(|(folder, depth)| self.enters(folder, depth))
     }
 }
@@ -731,9 +743,18 @@ mod tests {
         for path in ["settings.toml", "app/settings.toml", "my.tool/settings.toml", ".tool/sub/settings.toml"] {
             assert!(!super::is_build_file(&patterns, path), "{path}");
         }
-        for (line, is_one) in
-            [("*.lock", true), (".tool/*.toml", true), ("tool/x.toml", false), ("../x.toml", false), (".tool/a/x.toml", false), ("/x.toml", false), (".tool/", false), ("", false)]
-        {
+        for (line, is_one) in [
+            ("*.lock", true),
+            (".tool/*.toml", true),
+            ("tool/x.toml", true),
+            ("tool/**/*.toml", true),
+            ("tool/**/a/x.toml", false),
+            ("../x.toml", false),
+            (".tool/a/x.toml", false),
+            ("/x.toml", false),
+            (".tool/", false),
+            ("", false),
+        ] {
             assert_eq!(super::BuildFiles::named(line).is_known(), is_one, "{line}");
         }
     }

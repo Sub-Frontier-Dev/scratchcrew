@@ -137,7 +137,7 @@ impl Package {
 }
 
 /// The name in a requirement, without the package manager, the repository, the version and the features.
-pub(super) fn name_in(require: &str) -> &str {
+fn name_in(require: &str) -> &str {
     let name = require.rsplit_once("::").map_or(require, |(_, name)| name);
     let name = name.split([' ', '/', '[']).next().unwrap_or(name);
     name.rsplit('@').next().unwrap_or(name)

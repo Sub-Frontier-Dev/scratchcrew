@@ -23,7 +23,7 @@ use self::rocks::{Installed, Modules, Rockspec, Tree};
 use self::site::Published;
 use self::version::Dependency;
 use super::exact::{Exact, has_content, released};
-use super::{Owners, Place, Provider, add_unlisted, files, is_word, origin, tool};
+use super::{Owners, Place, Provider, files, is_word, origin, tool};
 use scratchcrew_index::index::provider::{Library, Origin, without_mark as plain};
 
 pub(crate) struct Lua {
@@ -256,8 +256,7 @@ impl Provider for Lua {
         }
         let published = Published::kept(at);
         let rocks = found.into_values().map(|library| Library { public: published.has(&library.name, Some(plain(&library.version))), ..library });
-        let mut found: Vec<Library> = [standard(&projects, at)?].into_iter().chain(unknown).chain(rocks).collect();
-        add_unlisted(self, &mut found, own);
+        let found: Vec<Library> = [standard(&projects, at)?].into_iter().chain(unknown).chain(rocks).collect();
         Ok(found)
     }
 
@@ -334,7 +333,7 @@ impl Provider for Lua {
             }
         }
         // The list of the server can say that a rock of the project is public.
-        let published = at.is_private.then(|| Published::now(at).with_context(|| format!("nothing says that {name} {} is public", asked.unwrap_or_default()))).transpose()?;
+        let published = at.is_private().then(|| Published::now(at).with_context(|| format!("nothing says that {name} {} is public", asked.unwrap_or_default()))).transpose()?;
         if published.as_ref().is_some_and(|published| !published.has(&name, None)) {
             at.may_ask(&name)?;
         }

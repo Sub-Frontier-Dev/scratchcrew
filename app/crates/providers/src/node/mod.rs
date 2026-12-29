@@ -217,7 +217,20 @@ impl Provider for Node {
     }
 
     fn build_files(&self) -> &'static [&'static str] {
-        &["package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", installs::PATCHES]
+        &[
+            "package.json",
+            "package-lock.json",
+            "npm-shrinkwrap.json",
+            "pnpm-lock.yaml",
+            "yarn.lock",
+            "bun.lock",
+            "bun.lockb",
+            "pnpm-workspace.yaml",
+            ".npmrc",
+            ".yarnrc.yml",
+            "bower.json",
+            installs::PATCHES,
+        ]
     }
 
     fn skips_ignored(&self) -> bool {
@@ -238,6 +251,7 @@ impl Provider for Node {
         if packages.is_empty() {
             return Ok(Vec::new());
         }
+        let (public, private) = installs::names(&at.tree, &packages)?;
         let (mut found, mut absent, mut installs) = (BTreeMap::new(), BTreeSet::new(), Installs::default());
         let runtimes: Vec<String> = RUNTIMES.iter().filter(|r| at.tree.join("node_modules").join(r).exists()).map(|r| r.to_string()).collect();
         for folder in &packages {
@@ -272,7 +286,7 @@ impl Provider for Node {
         let mut libraries: Vec<Library> = by_version.into_iter().map(named).collect();
         libraries.extend(absent.iter().map(|name| Library {
             direct: true,
-            public: installs::is_locked_release(&at.tree, name),
+            public: public.contains(name),
             missing: Some("not installed".into()),
             download: Some("install the dependencies of the project".into()),
             ..bare(name, "missing")
@@ -280,8 +294,8 @@ impl Provider for Node {
         if !has_types && !files::of_project(&at.tree, &SKIP, files::DEPTH, &|n| n.ends_with(".ts") || n.ends_with(".tsx"))?.is_empty() {
             libraries.push(Library { missing: Some("the typescript package is not installed".into()), ..standard("missing") });
         }
-        let own = packages.iter().filter_map(|folder| Manifest::read(folder).name);
-        add_unlisted(self, &mut libraries, own.chain(installs::not_public(&at.tree)));
+        add_unlisted(self, &mut libraries, true, public);
+        add_unlisted(self, &mut libraries, false, private);
         Ok(libraries)
     }
 

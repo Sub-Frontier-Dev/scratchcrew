@@ -59,6 +59,19 @@ pub fn in_ignored_folders<'a>(tree: &Path, files: impl IntoIterator<Item = &'a P
     files.into_iter().filter(|(file, folder)| ignored.contains(folder) && ignored.contains(&below(file))).map(|(file, _)| file.to_path_buf()).collect()
 }
 
+/// The build files of the project in each depth, and those of `tracked`, which are paths of git, in any folder: a
+/// folder with the name of a build output can hold some too. A file about a build tells of more than the project.
+pub(super) fn all_build_files(folder: &Path, patterns: &[BuildFiles], tracked: &[String]) -> BTreeSet<PathBuf> {
+    let deep: Vec<BuildFiles> = patterns.iter().filter(|pattern| !pattern.of_build).map(|pattern| BuildFiles { depth: usize::MAX, ..pattern.clone() }).collect();
+    build_files(folder, &deep).into_iter().chain(tracked.iter().filter(|file| is_named(&deep, file)).map(|file| folder.join(file))).collect()
+}
+
+/// True if a pattern names the file, which is a path below the folder of the repository, in whatever folder it lies.
+pub(super) fn is_named(patterns: &[BuildFiles], file: &str) -> bool {
+    let mut folders: Vec<&str> = file.split('/').collect();
+    folders.pop().is_some_and(|name| patterns.iter().any(|pattern| pattern.names(&folders, name)))
+}
+
 /// True if one of `files`, which are paths below `folder`, is a build file of it.
 pub(super) fn any_build_file<'a>(folder: &Path, patterns: &[BuildFiles], files: impl IntoIterator<Item = &'a str>) -> bool {
     let mut named = files.into_iter().filter(|file| patterns.iter().any(|pattern| pattern.holds(file))).peekable();
@@ -186,7 +199,7 @@ impl<'a> Entered<'a> {
         let entry_names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
         let is_root = self.below.is_empty();
         let groups: Vec<(bool, &Group<'_>)> = self.groups.iter().map(|group| (!is_root && is_made(group.0, &self.path, &entry_names), group)).collect();
-        let parent = self.below.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty());
+        let folders: Vec<&str> = self.below.split_terminator('/').collect();
         for (name, entry) in &entries {
             // A link to a folder is not entered: it can lead out of the work tree.
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
@@ -202,7 +215,7 @@ impl<'a> Entered<'a> {
                 }
             } else if names.hold(name) {
                 let named = |is_made: bool| {
-                    groups.iter().any(|(made, (_, patterns))| *made == is_made && patterns.iter().any(|pattern| pattern.of_build == is_made && pattern.names(parent, name)))
+                    groups.iter().any(|(made, (_, patterns))| *made == is_made && patterns.iter().any(|pattern| pattern.of_build == is_made && pattern.names(&folders, name)))
                 };
                 if let Some(of_build) = [false, true].into_iter().find(|is_made| named(*is_made)) {
                     found.push(Found { path: entry.path(), below: format!("{}{name}", self.below), of_build });

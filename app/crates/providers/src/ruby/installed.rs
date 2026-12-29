@@ -71,6 +71,11 @@ impl Ruby {
 #[derive(Debug)]
 pub(super) enum Choice {
     Found(Ruby),
+    /// The lock file names a version that is not here, and this one is of the same series.
+    Near {
+        ruby: Ruby,
+        locked: Engine,
+    },
     /// The project asks for a version, and this computer has another one or none.
     Other {
         wanted: Wanted,
@@ -81,7 +86,10 @@ pub(super) enum Choice {
 
 impl Choice {
     pub(super) fn ruby(&self) -> Option<&Ruby> {
-        if let Choice::Found(ruby) = self { Some(ruby) } else { None }
+        match self {
+            Choice::Found(ruby) | Choice::Near { ruby, .. } => Some(ruby),
+            Choice::Other { .. } | Choice::None => None,
+        }
     }
 }
 
@@ -154,8 +162,8 @@ impl Computer {
 
     /// The Ruby for a repository whose lock file names the program `locked`. A file of a version
     /// manager in one of the `folders`, best first, is a demand, as the manager takes no other
-    /// version. The lock file only says which Ruby made it, so that one comes first if it is there. Without
-    /// a name, the platforms of the lock file say whether the gems are for `usual` or for another program.
+    /// version. Bundler can allow a range of versions and then notes the one that made the lock file, so another
+    /// one of the same series can stand for it. Without a name, the platforms of the lock file say whether the gems are for `usual` or for another program.
     pub(super) fn choose(&self, tree: &Path, folders: &[&Path], locked: Option<&Engine>, usual: &Engine) -> Choice {
         let of = |engine: &Engine| {
             let on_path = self.on_path.clone().filter(|ruby| ruby.engine().is(engine));
@@ -164,12 +172,18 @@ impl Computer {
             on_path.or_else(|| newest(&self.installed, engine)).or_else(by_name)
         };
         let any = || of(usual).or_else(|| self.on_path.clone());
-        match wanted(tree, folders) {
-            Some(wanted) => {
+        let other = |wanted: Wanted| Choice::Other { wanted, have: any().map(|ruby| ruby.engine().to_string()) };
+        match (wanted(tree, folders), locked) {
+            (Some(wanted), _) => {
                 let found = if let Wanted::Version(engine) = &wanted { of(engine) } else { None };
-                found.map_or_else(|| Choice::Other { wanted, have: any().map(|ruby| ruby.engine().to_string()) }, Choice::Found)
+                found.map_or_else(|| other(wanted), Choice::Found)
             }
-            None => locked.and_then(of).or_else(any).map_or(Choice::None, Choice::Found),
+            (None, Some(locked)) => match (of(locked), of(&locked.series())) {
+                (Some(ruby), _) => Choice::Found(ruby),
+                (None, Some(ruby)) => Choice::Near { ruby, locked: locked.clone() },
+                (None, None) => other(Wanted::Version(locked.clone())),
+            },
+            (None, None) => any().map_or(Choice::None, Choice::Found),
         }
     }
 

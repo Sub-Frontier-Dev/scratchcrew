@@ -47,6 +47,12 @@ impl Engine {
         self.name == USUAL
     }
 
+    /// Any version of the same series of this program, such as `3.4` for `3.4.7`. The versions of a series have the
+    /// same library but for repairs.
+    pub(super) fn series(&self) -> Engine {
+        Engine::new(&self.name, &self.version.split('.').take(2).collect::<Vec<_>>().join("."))
+    }
+
     /// True for a program that a project gets if it asks for `wanted`, which can be the start of a version.
     pub(super) fn is(&self, wanted: &Engine) -> bool {
         self.name == wanted.name && (wanted.version.is_empty() || self.version == wanted.version || self.version.starts_with(&format!("{}.", wanted.version)))

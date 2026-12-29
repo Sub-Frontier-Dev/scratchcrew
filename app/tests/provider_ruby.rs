@@ -133,13 +133,23 @@ fn ruby_answers_for_each_state_of_a_project_and_its_ruby() {
     }
     let std = |files: &[(&str, &str)], home: &Folder, ruby: &Path| one(&list(files, home, ruby), "std").clone();
     let lock = ("Gemfile.lock", "RUBY VERSION\n   ruby 3.3.5p100\n");
-    // The lock file only says which Ruby made it. The file of a version manager is a demand.
-    assert_eq!(std(&[lock], &home, &ruby)["version"], "3.4.1");
-    let refused = std(&[lock, (".ruby-version", "3.3.5\n")], &home, &ruby);
-    assert_eq!((&refused["version"], &refused["missing"], &refused["source"]), (&"3.3.5".into(), &"the project asks for Ruby 3.3.5, this computer has 3.4.1".into(), &Value::Null));
+    for asked in [&[lock][..], &[lock, (".ruby-version", "3.3.5\n")], &[("Gemfile.lock", ""), ("mise.toml", "[tools]\nruby = '3.3.5'\n")]] {
+        let refused = std(asked, &home, &ruby);
+        assert_eq!(
+            (&refused["version"], &refused["missing"], &refused["source"]),
+            (&"3.3.5".into(), &"the project asks for Ruby 3.3.5, this computer has 3.4.1".into(), &Value::Null)
+        );
+    }
+    // Another version of the same series can stand for the one of the lock file, and the list says so.
+    let near = list(&[("Gemfile.lock", "RUBY VERSION\n   ruby 3.4.9p1\n")], &home, &ruby);
+    assert_eq!((&one(&near, "std")["version"], &one(&near, "ruby")["version"]), (&"3.4.1".into(), &"3.4.9".into()));
+    assert!(one(&near, "std")["source"].is_string() && one(&near, "ruby")["missing"].as_str().unwrap().contains("std is that of Ruby 3.4.1"), "{near:?}");
+    let demanded = std(&[("Gemfile.lock", ""), (".ruby-version", "3.4.9\n")], &home, &ruby);
+    assert!(demanded["source"].is_null(), "a version manager takes no other version");
     assert_eq!(std(&[lock, (".ruby-version", "ruby-3.4\n")], &home, &ruby)["version"], "3.4.1");
     let none = Path::new("/nonexistent/ruby");
-    assert_eq!(std(&[lock], &empty, none)["missing"], "no Ruby installation found");
+    assert_eq!(std(&[("Gemfile.lock", "")], &empty, none)["missing"], "no Ruby installation found");
+    assert_eq!(std(&[lock], &empty, none)["missing"], "the project asks for Ruby 3.3.5, and no Ruby installation was found");
     // A version manager has the Ruby that the project wants, with gems of its own.
     let managed = Folder::new("scratchcrew-providers");
     let program = ruby_with(&managed, "3.3.5");

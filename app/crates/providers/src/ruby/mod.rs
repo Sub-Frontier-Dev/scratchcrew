@@ -333,28 +333,35 @@ fn from_ruby(at: &Place, choice: &Choice) -> Result<Vec<Library>> {
             };
             missing(&version, have.as_ref().map_or_else(|| format!("{asked}, and no Ruby installation was found"), |have| format!("{asked}, this computer has {have}")))
         }
-        Choice::Found(ruby) => {
-            let standard = Library { source: Some(ruby.library.clone()), exclude: strings(&TOOLS_OF_RUBY), import: Some(REQUIRE.into()), ..part_of_ruby("std", &ruby.label()) };
-            let core = part_of_ruby("core", &ruby.label());
-            let mut unreadable = None;
-            let core = match (signatures_of(at, ruby), public_signatures(ruby)) {
-                (Some((signatures, mark)), _) => {
-                    let version = mark.map_or(ruby.label(), |mark| format!("{}#{mark}", ruby.label()));
-                    unreadable = Some(signatures.unreadable()?).filter(|files| !files.is_empty());
-                    Library { fetch: Some(signatures.key()?), version, ..core }
-                }
-                (None, Some(_)) => {
-                    let download = "run once in the repository: scratchcrew index --build, which gets them from rubygems.org";
-                    Library { missing: Some("this Ruby came without its signatures, the gem rbs".into()), download: Some(download.into()), ..core }
-                }
-                (None, None) => Library { missing: Some(format!("no signatures are known for Ruby {}", ruby.version)), ..core },
-            };
-            // The rest of the signatures is there, so these files are an entry of their own.
-            let partly =
-                unreadable.map(|files| Library { missing: Some(format!("cannot read these files: {}", files.join(", and "))), ..part_of_ruby("signatures", &ruby.label()) });
-            Ok([standard, core].into_iter().chain(partly).collect())
-        }
+        Choice::Found(ruby) => libraries_of(at, ruby, None),
+        Choice::Near { ruby, locked } => libraries_of(at, ruby, Some(locked)),
     }
+}
+
+/// What the index gets from this Ruby. If the lock file names another one, an entry says so.
+fn libraries_of(at: &Place, ruby: &installed::Ruby, locked: Option<&Engine>) -> Result<Vec<Library>> {
+    let standard = Library { source: Some(ruby.library.clone()), exclude: strings(&TOOLS_OF_RUBY), import: Some(REQUIRE.into()), ..part_of_ruby("std", &ruby.label()) };
+    let core = part_of_ruby("core", &ruby.label());
+    let mut unreadable = None;
+    let core = match (signatures_of(at, ruby), public_signatures(ruby)) {
+        (Some((signatures, mark)), _) => {
+            let version = mark.map_or(ruby.label(), |mark| format!("{}#{mark}", ruby.label()));
+            unreadable = Some(signatures.unreadable()?).filter(|files| !files.is_empty());
+            Library { fetch: Some(signatures.key()?), version, ..core }
+        }
+        (None, Some(_)) => {
+            let download = "run once in the repository: scratchcrew index --build, which gets them from rubygems.org";
+            Library { missing: Some("this Ruby came without its signatures, the gem rbs".into()), download: Some(download.into()), ..core }
+        }
+        (None, None) => Library { missing: Some(format!("no signatures are known for Ruby {}", ruby.version)), ..core },
+    };
+    // The rest of the signatures is there, so these files are an entry of their own.
+    let partly = unreadable.map(|files| Library { missing: Some(format!("cannot read these files: {}", files.join(", and "))), ..part_of_ruby("signatures", &ruby.label()) });
+    let locked = locked.map(|locked| {
+        let why = format!("the lock file names Ruby {locked}, which is not on this computer. The library std is that of Ruby {}", ruby.label());
+        Library { missing: Some(why), ..part_of_ruby("ruby", &locked.to_string()) }
+    });
+    Ok([standard, core].into_iter().chain(partly).chain(locked).collect())
 }
 
 /// The signatures that came with this Ruby: those of the oldest `rbs` in the gem folders of the

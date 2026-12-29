@@ -14,10 +14,10 @@ Ten providers come with `scratchcrew`. Their code is in `app/crates/providers/sr
 | `dotnet` | C#, F# | `TargetFramework`, from the reference pack of the .NET SDK or of nuget.org. The SDK of a [version manager](#version-managers) comes first. | `project.assets.json`, decompiled with `ilspycmd` |
 | `php` | PHP | `config.platform.php` of `composer.json`, else the lowest version that `require.php` allows, else that of a [version manager](#version-managers), else the version in `.php-version`, `.phpenv-version` or `.phpbrewrc`, else the installed PHP | `composer.lock` and the vendor folder |
 | `lua` | Lua, LuaJIT | The settings of LuaRocks, `luarocks.lock`, `.luarc.json` or the installed rocks, in this order, else a [version manager](#version-managers), else the `lua` line of the rockspec. The signatures come from the Lua language server. | `luarocks.lock`, else the rocks that LuaRocks installed |
-| `ruby` | Ruby | That of a [version manager](#version-managers), else `.ruby-version`, else the Ruby that the lock file names if it is installed, else the Ruby on `PATH` | `Gemfile.lock` and the installed gems |
+| `ruby` | Ruby | That of a [version manager](#version-managers), else `.ruby-version`, else the Ruby that the lock file names, else the Ruby on `PATH` | `Gemfile.lock` and the installed gems |
 | `c` | C, C++ | The headers of GCC or Clang, as the build calls it | FetchContent and CPM of CMake, the wraps of Meson, the packages of Conan 2 and vcpkg, and the headers of system libraries |
 
-If a project asks for a version that this computer does not have, the provider says so. It does not use another version. PHP is the exception, because its signature files describe all versions at once.
+If a project asks for a version that this computer does not have, the provider says so. It does not use another version. There are two exceptions. The signature files of PHP describe all versions at once. For Ruby, `Gemfile.lock` can name a version that is not installed while another one of the same series is, such as 3.4.8 for 3.4.7. The provider then uses that one, and the list says so.
 
 ## Version managers
 

@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
@@ -107,18 +107,10 @@ async fn end_at(mut signal: Signal, number: i32, left: Arc<Leftovers>) {
 
 /// Stops each process below this one, and waits until they are gone.
 fn stop_below() {
-    let me = std::process::id();
-    let below = || {
-        let mut all = procs::tree(me, &procs::children());
-        all.retain(|pid| *pid != me && procs::start_ticks(*pid).is_some());
-        all
-    };
-    procs::signal(&below(), "TERM");
-    let deadline = Instant::now() + GRACE;
-    while !below().is_empty() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    procs::signal(&below(), "KILL");
+    let below = || procs::children().remove(&std::process::id()).unwrap_or_default();
+    procs::end_trees(&below(), GRACE);
+    // Another thread can have started a program in the meantime.
+    below().into_iter().for_each(procs::stop_tree);
 }
 
 #[cfg(test)]

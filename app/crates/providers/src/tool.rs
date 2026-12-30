@@ -2,11 +2,11 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use scratchcrew_base::child_text::plain;
-use scratchcrew_base::procs::wait_within;
+use scratchcrew_base::procs::{Reading, wait_within};
 use scratchcrew_index::index::source::servers_only;
 
 /// A build can download many archives. The index gives a provider a little longer.
@@ -37,21 +37,10 @@ pub(crate) fn run(command: &mut Command) -> Result<Output> {
 pub(crate) fn run_within(command: &mut Command, limit: Duration) -> Result<Output> {
     let name = command.get_program().to_string_lossy().into_owned();
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().with_context(|| format!("cannot run {name}"))?;
-    let (out, errors) = (reader(child.stdout.take()), reader(child.stderr.take()));
+    let deadline = Instant::now() + limit;
+    let (out, errors) = (Reading::of(child.stdout.take()), Reading::of(child.stderr.take()));
     let status = wait_within(&mut child, &name, limit)?;
-    Ok(Output { status, stdout: out.join().unwrap_or_default(), stderr: errors.join().unwrap_or_default() })
-}
-
-/// Both streams must be read while the program runs, else it stops at a full pipe.
-pub(super) fn reader(stream: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut text = Vec::new();
-        if let Some(mut stream) = stream {
-            #[expect(clippy::let_underscore_must_use, reason = "what was read before an error is still the output")]
-            let _ = stream.read_to_end(&mut text);
-        }
-        text
-    })
+    Ok(Output { status, stdout: out.until(deadline), stderr: errors.until(deadline) })
 }
 
 /// The output of a tool as a text for people. Only the hosts of its addresses stay, before anybody cuts the text: the

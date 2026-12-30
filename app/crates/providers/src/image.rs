@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use scratchcrew_base::engine::Engine;
+use scratchcrew_base::procs::{Reading, joined};
 
 use super::{registry, tool};
 
@@ -152,7 +153,7 @@ impl Service {
             .stderr(Stdio::piped())
             .spawn()
             .with_context(|| format!("cannot run {}", self.program.display()))?;
-        let errors = tool::reader(child.stderr.take());
+        let errors = Reading::of(child.stderr.take());
         let stream = child.stdout.take().context("the copy has no output")?;
         let (into, bytes) = (into.to_path_buf(), budget.bytes);
         // The stream ends at the limit, so a copy that is too big fails and never fills the disk.
@@ -167,7 +168,7 @@ impl Service {
         });
         // After a timeout the thread is not joined: a program that left a helper with the stream would hold the join past the limit.
         let status = scratchcrew_base::procs::wait_within(&mut child, "the copy out of the image", budget.time())?;
-        let (unpacked, left) = unpacker.join().map_err(|_panic| anyhow::anyhow!("the copy of the folder stopped by a fault"))?;
+        let (unpacked, left) = joined(unpacker, "the copy of the folder", budget.until)?;
         budget.bytes = left;
         let image = &container.image;
         let too_big = || format!("cannot read {} of the image {image}, or the copy is larger than {} bytes", from.display(), registry::LARGEST);
@@ -176,7 +177,7 @@ impl Service {
             bail!(too_big());
         }
         if !status.success() {
-            let errors: Vec<String> = tool::said(&errors.join().unwrap_or_default()).lines().map(String::from).collect();
+            let errors: Vec<String> = tool::said(&errors.until(budget.until)).lines().map(String::from).collect();
             bail!("cannot copy {} out of the image {}: {}", from.display(), shown(image), reason(&errors));
         }
         Ok(())
@@ -211,7 +212,7 @@ impl Service {
             content
         });
         let status = scratchcrew_base::procs::wait_within(&mut child, "the read of a file of an image", until.saturating_duration_since(Instant::now()))?;
-        let content = reader.join().map_err(|_panic| anyhow::anyhow!("the read of a file of an image stopped by a fault"))?;
+        let content = joined(reader, "the read of a file of an image", until)?;
         Ok(content.filter(|_| status.success()))
     }
 

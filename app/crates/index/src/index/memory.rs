@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
-use scratchcrew_base::procs::wait_within;
+use scratchcrew_base::procs::{wait_until, wait_within};
 
 /// The share of the memory of the computer that the graph program gets, in percent.
 const SHARE: u64 = 60;
@@ -248,7 +248,11 @@ fn start(tool: &Path, mb: u64) -> Result<PathBuf> {
     command.args(scope_args(mb)).arg(tool).args(["daemon", "start"]);
     // The daemon gets the outputs too and keeps them open, so nobody can read them to their end.
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().context("cannot run systemd-run")?;
-    let status = wait_within(&mut child, "the start of the daemon", START_LIMIT)?;
+    let Some(status) = wait_until(&mut child, Instant::now() + START_LIMIT).context("cannot wait for the start of the daemon")? else {
+        // Only the start is given up. The daemon below it can still come up, and the next job then finds it.
+        child.kill().and_then(|()| child.wait()).context("cannot stop the start of the daemon")?;
+        bail!("the start of the daemon took longer than {START_LIMIT:?}");
+    };
     ensure!(status.success(), "the start of the daemon failed ({status})");
     match settled_scope()? {
         Scope::Runs(folder) => Ok(folder),

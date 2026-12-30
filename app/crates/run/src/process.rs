@@ -17,7 +17,7 @@ pub(super) fn runs(job: Option<&Job>) -> bool {
 }
 
 pub(super) fn kill_group(pid: u32) {
-    scratchcrew_base::procs::signal_group(pid, "TERM");
+    scratchcrew_base::procs::signal_group(pid, scratchcrew_base::procs::Signal::Term);
 }
 
 #[cfg(test)]

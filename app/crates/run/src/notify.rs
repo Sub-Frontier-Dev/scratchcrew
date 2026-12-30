@@ -83,7 +83,7 @@ fn watch(mut child: Child, input: &str, name: &str, log: &Path, limit: Duration)
             Ok(Some(status)) if status.success() => break None,
             Ok(Some(status)) => break Some(format!("ended with {status}")),
             Ok(None) if start.elapsed() >= limit => {
-                scratchcrew_base::procs::signal_group(child.id(), "KILL");
+                scratchcrew_base::procs::signal_group(child.id(), scratchcrew_base::procs::Signal::Kill);
                 #[expect(clippy::let_underscore_must_use, reason = "the group got SIGKILL, so the wait ends at once and its status says nothing new")]
                 let _ = child.wait();
                 break Some(format!("did not end within {} s, so it was stopped", limit.as_secs()));

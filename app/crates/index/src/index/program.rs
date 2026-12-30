@@ -2,7 +2,6 @@
 //! code index, and its install from the releases of its project. This module owns the lowest
 //! version and the tested version.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -63,12 +62,11 @@ fn check_with(tool: &Path, first: &[&std::ffi::OsStr]) -> Found {
         Ok(child) => child,
         Err(e) => return Found::Broken(format!("it does not start: {e}")),
     };
+    let out = scratchcrew_base::procs::Reading::of(child.stdout.take());
     if let Err(e) = scratchcrew_base::procs::wait_within(&mut child, "its --version", VERSION_LIMIT) {
         return Found::Broken(format!("{e:#}"));
     }
-    let mut out = String::new();
-    // The output of --version is one short line, so it never fills the pipe before the end.
-    let _ = child.stdout.take().map(|mut s| s.read_to_string(&mut out));
+    let out = String::from_utf8_lossy(&out.until(std::time::Instant::now())).into_owned();
     match version_in(&out) {
         None => Found::Broken(format!("its --version names no version: {}", out.trim())),
         Some(version) if version < LOWEST => Found::Old(version),

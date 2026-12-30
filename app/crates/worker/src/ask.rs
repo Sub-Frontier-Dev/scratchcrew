@@ -7,7 +7,6 @@
 //! run folder. One question at a time is answered for each plan, under the lock of its answers
 //! file, so that an answer can build on the ones before it.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
@@ -18,6 +17,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use scratchcrew_base::child_text;
+use scratchcrew_base::procs::{self, Reading};
 use scratchcrew_base::run_dir::RunDir;
 use scratchcrew_plan::plan_marks::{PlanMarks, PlanSession};
 
@@ -230,10 +230,9 @@ struct Ran {
     err: String,
 }
 
-/// Stops a process and every process below it, whatever groups they make.
-fn stop_tree(pid: u32) {
-    scratchcrew_base::procs::signal(&scratchcrew_base::procs::tree(pid, &scratchcrew_base::procs::children()), "TERM");
-}
+/// The time of a planner that is asked to end. Its `scratchcrew delegate` stops its own programs first, and then
+/// removes what the worker left.
+const PLANNER_GRACE: Duration = Duration::from_secs(20);
 
 fn planner_command(setup: &Setup, file: &Path, session: Option<&PlanSession>) -> Command {
     let mut command = crate::delegate::command(&setup.scratchcrew, "planner", file);
@@ -262,44 +261,32 @@ fn run_planner(setup: &Setup, file: &Path, session: Option<&PlanSession>, deadli
         Ok(child) => child,
         Err(e) => return Ran { status: None, out: String::new(), err: format!("cannot start the planner: {e}") },
     };
-    let read = |mut pipe: Box<dyn Read + Send>| {
-        std::thread::spawn(move || {
-            let mut text = Vec::new();
-            #[expect(clippy::let_underscore_must_use, reason = "a broken pipe only ends the text early")]
-            let _ = pipe.read_to_end(&mut text);
-            child_text::plain(&text)
-        })
-    };
-    let out = child.stdout.take().map(|p| read(Box::new(p)));
-    let err = child.stderr.take().map(|p| read(Box::new(p)));
+    let (out, err) = (Reading::of(child.stdout.take()), Reading::of(child.stderr.take()));
     let pid = child.id();
     // A stop of this command would leave the planner running.
     let on_stop = tokio::runtime::Handle::try_current().ok().map(|runtime| {
         runtime.spawn(async move {
             if let Ok(mut term) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
                 term.recv().await;
-                stop_tree(pid);
+                // The planner stops its own programs after this, so nothing has to wait for it here.
+                procs::signal(&procs::tree(pid, &procs::children()), procs::Signal::Term);
                 std::process::exit(143);
             }
         })
     });
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status.code(),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
-            _ => {
-                stop_tree(pid);
-                #[expect(clippy::let_underscore_must_use, reason = "the planner is stopped, and the wait only collects its exit")]
-                let _ = child.wait();
-                break None;
-            }
+    let status = match procs::wait_until(&mut child, deadline) {
+        Ok(Some(status)) => status.code(),
+        Ok(None) | Err(_) => {
+            procs::end_trees(&[pid], PLANNER_GRACE);
+            #[expect(clippy::let_underscore_must_use, reason = "the planner is stopped, and the wait only collects its exit")]
+            let _ = child.wait();
+            None
         }
     };
     if let Some(task) = on_stop {
         task.abort();
     }
-    let join = |h: Option<std::thread::JoinHandle<String>>| h.and_then(|h| h.join().ok()).unwrap_or_default();
-    Ran { status, out: join(out), err: join(err) }
+    Ran { status, out: child_text::plain(&out.until(deadline)), err: child_text::plain(&err.until(deadline)) }
 }
 
 /// Counts one more question of the worker, under the lock of its count, or gives false if it

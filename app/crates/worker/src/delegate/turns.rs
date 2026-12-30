@@ -39,7 +39,6 @@ const STARTS: u32 = 3;
 const RESUMES: u32 = 3;
 const NUDGES: u32 = 2;
 const BEFORE_NEXT_START: Duration = Duration::from_secs(5);
-const POLL: Duration = Duration::from_millis(50);
 
 /// How crewhand runs for this worker.
 pub(super) struct Harness<'a> {
@@ -131,29 +130,16 @@ impl Harness<'_> {
 
     fn wait(&self, mut child: Child) -> Result<i32> {
         let Some(limit) = self.limit else { return Ok(status_of(child.wait()?)) };
-        let Some(status) = wait_until(&mut child, Instant::now() + limit)? else {
+        let Some(status) = procs::wait_until(&mut child, Instant::now() + limit)? else {
             // crewhand stops its commands itself. Only one that hangs is stopped with all below it.
-            procs::signal(&[child.id()], "TERM");
-            if wait_until(&mut child, Instant::now() + GRACE)?.is_none() {
+            procs::signal(&[child.id()], procs::Signal::Term);
+            if procs::wait_until(&mut child, Instant::now() + GRACE)?.is_none() {
                 procs::stop_tree(child.id());
                 child.wait()?;
             }
             return Ok(LIMIT_REACHED);
         };
         Ok(status_of(status))
-    }
-}
-
-/// The status of a process that ends before `deadline`.
-fn wait_until(child: &mut Child, deadline: Instant) -> Result<Option<ExitStatus>> {
-    loop {
-        if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
-        }
-        if Instant::now() >= deadline {
-            return Ok(None);
-        }
-        std::thread::sleep(POLL);
     }
 }
 

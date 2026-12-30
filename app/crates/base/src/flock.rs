@@ -17,6 +17,11 @@ pub fn open(path: &Path) -> Result<File> {
     crate::shared_files::open(OpenOptions::new().create(true).truncate(false).write(true), path).with_context(|| format!("cannot open the lock {}", path.display()))
 }
 
+/// The tries to take a lock that only looks or readers hold, and the time between them. Readers that stay count as a
+/// job after that.
+const TRIES: u32 = 100;
+const BETWEEN_TRIES: std::time::Duration = std::time::Duration::from_millis(2);
+
 #[derive(Debug)]
 pub struct Held {
     file: File,
@@ -37,12 +42,18 @@ impl Held {
         Ok(Held { file })
     }
 
+    /// Take the lock alone, or give None if a job holds it. A look of [`held_elsewhere`] holds it too, but only for
+    /// a moment and together with others, so the try after it counts.
     pub fn try_take(file: File) -> std::io::Result<Option<Held>> {
-        match file.try_lock() {
-            Ok(()) => Ok(Some(Held { file })),
-            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
-            Err(std::fs::TryLockError::Error(e)) => Err(e),
+        for _ in 0..TRIES {
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(Held { file })),
+                Err(std::fs::TryLockError::WouldBlock) if held_elsewhere(&file)? => return Ok(None),
+                Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(BETWEEN_TRIES),
+                Err(std::fs::TryLockError::Error(e)) => return Err(e),
+            }
         }
+        Ok(None)
     }
 
     /// A copy of the handle, as a child that another thread forks holds it until it starts. Only
@@ -123,5 +134,26 @@ mod tests {
         assert!(open(&path).unwrap().try_lock_shared().is_err(), "no reader gets in beside a writer");
         drop(writer);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_look_at_a_lock_never_makes_a_taker_believe_that_a_job_holds_it() {
+        let dir = Folder::new("scratchcrew-flock");
+        let path = dir.join("busy.lock");
+        let done = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            for _ in 0..3 {
+                threads.spawn(|| {
+                    let file = open(&path).unwrap();
+                    while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                        held_elsewhere(&file).unwrap();
+                        std::thread::yield_now();
+                    }
+                });
+            }
+            let missed = (0..300).filter(|_| Held::try_take(open(&path).unwrap()).unwrap().is_none()).count();
+            done.store(true, std::sync::atomic::Ordering::Relaxed);
+            assert_eq!(missed, 0);
+        });
     }
 }

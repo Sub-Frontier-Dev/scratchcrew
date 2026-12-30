@@ -363,8 +363,8 @@ impl Indexer {
     }
 
     /// The look before a new process for questions.
-    async fn may_start(&self) -> Result<()> {
-        self.daemon_for_question().await.map(drop)
+    async fn may_start(&self) -> Result<memory::Stays> {
+        Ok(self.memory.stays(&self.daemon_for_question().await?))
     }
 
     /// The same for a job, which waits until the daemon runs or its start failed.

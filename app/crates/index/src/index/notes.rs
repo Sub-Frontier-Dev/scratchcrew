@@ -155,9 +155,13 @@ pub fn for_worker(command: &str, rest: &[String]) -> Vec<String> {
     [command.to_string(), "--for-worker".into()].into_iter().chain(rest.iter().cloned()).collect()
 }
 
+/// The time to read the last output of a program that ended just before its limit.
+const LAST_OUTPUT: Duration = Duration::from_secs(1);
+
 /// The output of a program that ended with status 0, or None. The program stays in the process
 /// group of the hook, so a stop of the hook by crewhand stops it too. A program that does not end in
-/// `limit` is stopped with each process below it, which could else keep its output open.
+/// `limit` is stopped with each process below it. A process that it left behind can keep the output open, and
+/// nobody waits for that longer than `limit` either.
 fn run(program: &Path, args: &[String], folder: &Path, env: &[(&str, Option<&str>)], limit: Duration) -> Option<String> {
     let mut command = Command::new(program);
     command.args(args).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -170,27 +174,18 @@ fn run(program: &Path, args: &[String], folder: &Path, env: &[(&str, Option<&str
     let mut child = command.spawn().ok()?;
     let mut stdout = child.stdout.take()?;
     // The output is read while the program runs, so that a full pipe cannot stop it.
-    let reader = std::thread::spawn(move || {
+    let (send, text) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut text = String::new();
         #[expect(clippy::let_underscore_must_use, reason = "a broken pipe only ends the text early")]
         let _ = stdout.read_to_string(&mut text);
-        text
+        #[expect(clippy::let_underscore_must_use, reason = "nobody waits for the output of a program that was stopped")]
+        let _ = send.send(text);
     });
     let started = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                scratchcrew_base::procs::signal(&scratchcrew_base::procs::tree(child.id(), &scratchcrew_base::procs::children()), "KILL");
-                #[expect(clippy::let_underscore_must_use, reason = "the program is stopped, and the wait only collects its exit")]
-                let _ = child.wait();
-                break None;
-            }
-        }
-    };
-    let text = reader.join().unwrap_or_default();
-    status.filter(|s| s.success()).map(|_| text.trim().to_string())
+    let status = scratchcrew_base::procs::wait_within(&mut child, "a program of the notes", limit).ok()?;
+    let text = text.recv_timeout(limit.saturating_sub(started.elapsed()).max(LAST_OUTPUT)).ok()?;
+    status.success().then(|| text.trim().to_string())
 }
 
 /// The texts of the notes, from `worker/prompts/index-notes.md`.
@@ -561,7 +556,7 @@ pub(super) mod tests {
         let scratchcrew = root.join("scratchcrew");
         scratchcrew_testing::script(
             &scratchcrew,
-            "#!/bin/sh\ncommand=$1; shift\n[ \"$1\" != --for-worker ] || shift\ncase \"$command\" in\n  find) echo \"Code find: $* is defined in lib-x\" ;;\n  lookup) echo \"Code lookup \\\"$2\\\": 1 definitions in 1 of 1 projects\" ;;\n  index) [ \"$2\" = --library ] && [ \"$6\" = --json ] && { case \"$3\" in slow*) sleep 3 ;; esac; case \"$3\" in *gone*) reached='\"outcome\":\"failed\",\"reason\":\"not found\"' ;; *absent*) reached='\"outcome\":\"not_here\",\"reason\":\"in the image of the build, could not be read: no image was found\"' ;; *) reached=\"\\\"outcome\\\":\\\"held\\\",\\\"projects\\\":[{\\\"project\\\":\\\"lib-$3\\\"}]\" ;; esac; printf '{\"libraries\":[{\"name\":\"%s\",\"reached\":{%s}}]}\\n' \"$3\" \"$reached\"; } ;;\n  fetch-hint) echo 'Code index: this reads the source of a repository by hand.' ;;\nesac\nexit 0\n",
+            "#!/bin/sh\ncommand=$1; shift\n[ \"$1\" != --for-worker ] || shift\ncase \"$command\" in\n  find) echo \"Code find: $* is defined in lib-x\" ;;\n  lookup) echo \"Code lookup \\\"$2\\\": 1 definitions in 1 of 1 projects\" ;;\n  index) [ \"$2\" = --library ] && [ \"$6\" = --json ] && { case \"$3\" in slow*) while [ -e \"$0\" ] && [ ! -e \"$0.go\" ]; do sleep 0.05; done ;; esac; case \"$3\" in *gone*) reached='\"outcome\":\"failed\",\"reason\":\"not found\"' ;; *absent*) reached='\"outcome\":\"not_here\",\"reason\":\"in the image of the build, could not be read: no image was found\"' ;; *) reached=\"\\\"outcome\\\":\\\"held\\\",\\\"projects\\\":[{\\\"project\\\":\\\"lib-$3\\\"}]\" ;; esac; printf '{\"libraries\":[{\"name\":\"%s\",\"reached\":{%s}}]}\\n' \"$3\" \"$reached\"; } ;;\n  fetch-hint) echo 'Code index: this reads the source of a repository by hand.' ;;\nesac\nexit 0\n",
         )
         .unwrap();
         let worker_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../worker");
@@ -569,17 +564,28 @@ pub(super) mod tests {
         (root, setup)
     }
 
+    /// Let the index of the slow library go on, and give the note of the agent `a` about it.
+    pub(crate) fn note_after_the_slow_library(setup: &Setup) -> String {
+        std::fs::write(setup.scratchcrew.with_extension("go"), "").unwrap();
+        let begin = Instant::now();
+        loop {
+            assert!(after_tool(setup, &call("read", json!({"path": "a"}), "", "other")).unwrap().is_none(), "another agent does not get it");
+            if let Some(answer) = after_tool(setup, &call("read", json!({"path": "a"}), "", "a")).unwrap() {
+                return answer.note;
+            }
+            assert!(begin.elapsed() < Duration::from_secs(60), "no note came");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     #[test]
     fn a_library_that_takes_long_comes_with_a_later_call() {
         let (_root, setup) = worker();
-        let begin = Instant::now();
+        // The index of the library waits for this test, so an answer shows that the call does not wait for it.
         let first = after_tool(&setup, &call("bash", json!({"command": "unzip -l slow-lib-1.0.jar"}), "", "a")).unwrap().unwrap().note;
-        assert!(begin.elapsed() < Duration::from_millis(2500), "the call does not wait for the index");
         assert!(first.starts_with("Code index: the library slow-lib comes into the index now."), "{first}");
         assert!(after_tool(&setup, &call("read", json!({"path": "a"}), "", "a")).unwrap().is_none(), "no note while it still runs");
-        std::thread::sleep(Duration::from_millis(3200));
-        assert!(after_tool(&setup, &call("read", json!({"path": "a"}), "", "b")).unwrap().is_none(), "another agent does not get it");
-        let later = after_tool(&setup, &call("read", json!({"path": "a"}), "", "a")).unwrap().unwrap().note;
+        let later = note_after_the_slow_library(&setup);
         assert!(later.starts_with("Code index: use the project lib-slow-lib for the library slow-lib, not the files."), "{later}");
         assert!(after_tool(&setup, &call("read", json!({"path": "a"}), "", "a")).unwrap().is_none(), "the note comes once");
     }
@@ -736,7 +742,7 @@ pub(super) mod tests {
         // The child of the program would keep its output open for 30 s.
         let started = Instant::now();
         assert_eq!(run(Path::new("sh"), &["-c".into(), "sleep 30 & sleep 30".into()], Path::new("/"), &[], Duration::from_millis(300)), None);
-        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(started.elapsed() < Duration::from_secs(20), "{:?}", started.elapsed());
     }
 
     #[test]

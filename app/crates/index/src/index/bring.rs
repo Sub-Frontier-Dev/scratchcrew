@@ -17,7 +17,7 @@ use super::later::{self, Started};
 use super::notes::{ARCHIVES, Setup, Texts, for_worker, with_state};
 
 /// How long a call waits for a library that comes into the index. A library that is there already answers within it.
-const BRING_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+const BRING_WAIT: Duration = Duration::from_secs(5);
 
 /// The part of `index-notes.md` that a library gets for what became of it.
 #[derive(Debug, PartialEq)]
@@ -156,14 +156,13 @@ fn holds_libraries(catalog: Option<&Path>) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
 
     use serde_json::json;
 
     use super::*;
     use crate::index::catalog::Entry;
     use crate::index::hand_first::before_tool;
-    use crate::index::notes::tests::{call, worker};
+    use crate::index::notes::tests::{call, note_after_the_slow_library, worker};
     use crate::index::notes::{after_tool, baseline};
 
     #[test]
@@ -202,8 +201,7 @@ mod tests {
         let read = call("bash", json!({"command": "unzip -l slowgone-lib-1.0.jar"}), "", "a");
         let refused = before_tool(&setup, &read).unwrap();
         assert!(refused.reason.as_deref().is_some_and(|r| r.contains("Code index: the library slowgone-lib comes into the index now.")), "{refused:?}");
-        std::thread::sleep(Duration::from_millis(3200));
-        let later = after_tool(&setup, &call("read", json!({"path": "a"}), "", "a")).unwrap().unwrap().note;
+        let later = note_after_the_slow_library(&setup);
         assert_eq!(later, "Code index: the library slowgone-lib did not come into the index, so the index cannot answer for it. Read its files by hand.");
         let helper = call("bash", json!({"command": "unzip -p slowgone-lib-1.0.jar META-INF/MANIFEST.MF"}), "", "b");
         assert_eq!(before_tool(&setup, &helper).unwrap().reason.as_deref(), None, "another agent of the worker reads it at once");
@@ -251,8 +249,7 @@ mod tests {
         let read = call("bash", json!({"command": "unzip -l slowabsent-lib-1.0.jar"}), "", "a");
         let refused = before_tool(&setup, &read).unwrap();
         assert!(refused.reason.as_deref().is_some_and(|r| r.contains("Code index: the library slowabsent-lib comes into the index now.")), "{refused:?}");
-        std::thread::sleep(Duration::from_millis(3200));
-        let later = after_tool(&setup, &call("read", json!({"path": "a"}), "", "a")).unwrap().unwrap().note;
+        let later = note_after_the_slow_library(&setup);
         assert!(
             later.starts_with(
                 "Code index: the library slowabsent-lib did not come into the index, and scratchcrew finds no sources of it on this computer: in the image of the build, could not be read: no image was found."

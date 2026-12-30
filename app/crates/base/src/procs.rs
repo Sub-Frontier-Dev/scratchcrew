@@ -2,8 +2,8 @@
 //! ages, resident memory and signals, and the memory of the computer. This module owns the reading
 //! of `/proc`, and the rule whether a process that scratchcrew started still runs (`life`). It also
 //! owns the start of a program that scratchcrew has just written (`spawn_written`), the wait for a
-//! child with a time limit (`wait_within`) and the path of scratchcrew itself (`own_program`), which
-//! each part uses that starts scratchcrew again.
+//! child with a time limit (`wait_within`), the stop of a program with all below it (`stop_tree`) and
+//! the path of scratchcrew itself (`own_program`), which each part uses that starts it again.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -202,6 +202,21 @@ pub fn signal(pids: &[u32], name: &str) {
     let _ = Command::new("kill").arg(format!("-{name}")).arg("--").args(pids.iter().map(u32::to_string)).stderr(Stdio::null()).status();
 }
 
+/// Stops a program at once together with each program below it. A list of the programs alone misses a child that
+/// starts after the list, so each program is held first, until the list has no new one.
+pub fn stop_tree(pid: u32) {
+    let mut held: Vec<u32> = Vec::new();
+    loop {
+        let new: Vec<u32> = tree(pid, &children()).into_iter().filter(|pid| !held.contains(pid)).collect();
+        if new.is_empty() {
+            break;
+        }
+        signal(&new, "STOP");
+        held.extend(new);
+    }
+    signal(&held, "KILL");
+}
+
 /// The longest time that a program stays busy after scratchcrew wrote it, and the time between tries.
 const BUSY_FOR: std::time::Duration = std::time::Duration::from_secs(2);
 const BUSY_TRY: std::time::Duration = std::time::Duration::from_millis(25);
@@ -219,7 +234,8 @@ pub fn spawn_written(command: &mut Command) -> std::io::Result<std::process::Chi
     }
 }
 
-/// Wait for a child, but not longer than `limit`. After that it is killed and reaped, and the wait fails.
+/// Wait for a child, but not longer than `limit`. After that it is stopped with all
+/// programs below it and reaped, and the wait fails.
 pub fn wait_within(child: &mut std::process::Child, name: &str, limit: Duration) -> Result<ExitStatus> {
     let start = Instant::now();
     loop {
@@ -227,8 +243,7 @@ pub fn wait_within(child: &mut std::process::Child, name: &str, limit: Duration)
             return Ok(status);
         }
         if start.elapsed() > limit {
-            #[expect(clippy::let_underscore_must_use, reason = "the program can have ended between the two calls")]
-            let _ = child.kill();
+            stop_tree(child.id());
             child.wait().with_context(|| format!("cannot wait for {name}"))?;
             bail!("{name} took longer than {limit:?}");
         }
@@ -239,6 +254,18 @@ pub fn wait_within(child: &mut std::process::Child, name: &str, limit: Duration)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_that_starts_children_all_the_time_is_stopped_with_all_of_them() {
+        // Each child has the mark of this test among its arguments, and the program starts many without a pause.
+        let mark = format!("scratchcrew-stop-{}", std::process::id());
+        let mut program = Command::new("sh").args(["-c", "n=0; while [ $n -lt 200 ]; do sh -c 'sleep 30; :' \"$0\" & n=$((n+1)); done; wait", &mark]).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        stop_tree(program.id());
+        program.wait().unwrap();
+        let left = table().children.into_values().flatten().filter(|pid| cmdline(*pid).contains(&mark)).count();
+        assert_eq!(left, 0);
+    }
 
     #[test]
     fn a_child_that_passes_its_time_limit_is_stopped() {

@@ -62,7 +62,7 @@ reqwest = { version = "0.13", features = ["json", "gzip", "brotli", "query", "bl
 ring = "0.17"
 rmcp = { version = "3.12", features = ["server", "client", "macros", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
 roxmltree = "0.21"
-rustix = { version = "1.1", features = ["fs"] }
+rustix = { version = "1.1", features = ["fs", "process"] }
 rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "3.2", default-features = false, features = ["deserialize"] }

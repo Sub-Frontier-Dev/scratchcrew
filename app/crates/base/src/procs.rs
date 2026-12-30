@@ -2,12 +2,13 @@
 //! ages, resident memory and signals, and the memory of the computer. This module owns the reading
 //! of `/proc`, and the rule whether a process that scratchcrew started still runs (`life`). It also
 //! owns the start of a program that scratchcrew has just written (`spawn_written`), the wait for a
-//! child with a time limit (`wait_within`), the stop of a program with all below it (`stop_tree`) and
-//! the path of scratchcrew itself (`own_program`), which each part uses that starts it again.
+//! child with a time limit (`wait_within`), the stop of programs with all below them (`stop_tree`,
+//! `end_trees`), the reading of the output of a child (`Reading`) and the path of scratchcrew itself (`own_program`), which each part uses that starts it again.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -186,35 +187,101 @@ pub fn local_port_range() -> Option<String> {
 }
 
 pub fn group_alive(pgid: u32) -> bool {
-    Command::new("kill").args(["-0", "--", &format!("-{pgid}")]).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    target(pgid).is_some_and(|group| rustix::process::test_kill_process_group(group).is_ok())
 }
 
-pub fn signal_group(pgid: u32, name: &str) {
-    #[expect(clippy::let_underscore_must_use, reason = "a group that is gone already is no error: the signal had nothing to stop")]
-    let _ = Command::new("kill").arg(format!("-{name}")).args(["--", &format!("-{pgid}")]).stderr(Stdio::null()).status();
+/// What scratchcrew sends to a program. The system call sends it, so it needs no program `kill` on the computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signal {
+    /// Holds the program where it is.
+    Stop,
+    /// Asks the program to end, so that it can clean up first.
+    Term,
+    /// Ends the program at once.
+    Kill,
 }
 
-pub fn signal(pids: &[u32], name: &str) {
-    if pids.is_empty() {
-        return;
+impl Signal {
+    fn number(self) -> rustix::process::Signal {
+        match self {
+            Signal::Stop => rustix::process::Signal::STOP,
+            Signal::Term => rustix::process::Signal::TERM,
+            Signal::Kill => rustix::process::Signal::KILL,
+        }
     }
-    #[expect(clippy::let_underscore_must_use, reason = "a process that ended meanwhile is no error: the signal had nothing to stop")]
-    let _ = Command::new("kill").arg(format!("-{name}")).arg("--").args(pids.iter().map(u32::to_string)).stderr(Stdio::null()).status();
 }
+
+/// The process or group that a signal goes to. The kernel reads 0 as the group of the caller, and the group 1 as
+/// each process of the user, so neither is a target.
+fn target(id: u32) -> Option<rustix::process::Pid> {
+    i32::try_from(id).ok().filter(|id| *id > 1).and_then(rustix::process::Pid::from_raw)
+}
+
+/// Whether the signal reached the process. One that is gone already, or belongs to another user, does not get it.
+fn send(pid: u32, signal: Signal) -> bool {
+    target(pid).is_some_and(|pid| rustix::process::kill_process(pid, signal.number()).is_ok())
+}
+
+pub fn signal_group(pgid: u32, signal: Signal) {
+    if let Some(group) = target(pgid) {
+        #[expect(clippy::let_underscore_must_use, reason = "a group that is gone already is no error: the signal had nothing to stop")]
+        let _ = rustix::process::kill_process_group(group, signal.number());
+    }
+}
+
+pub fn signal(pids: &[u32], signal: Signal) {
+    for pid in pids {
+        send(*pid, signal);
+    }
+}
+
+/// The longest time to hold the programs of a tree. Only a program that the kernel cannot stop at the moment, such
+/// as one that waits for a disk, or one of another user takes longer than some milliseconds.
+const HOLD_LIMIT: Duration = Duration::from_secs(2);
 
 /// Stops a program at once together with each program below it. A list of the programs alone misses a child that
-/// starts after the list, so each program is held first, until the list has no new one.
+/// starts after the list, so each program is held first, until the list has no new one. A program whose parent
+/// ended before is no longer below it, and stays.
 pub fn stop_tree(pid: u32) {
+    let deadline = Instant::now() + HOLD_LIMIT;
     let mut held: Vec<u32> = Vec::new();
     loop {
         let new: Vec<u32> = tree(pid, &children()).into_iter().filter(|pid| !held.contains(pid)).collect();
-        if new.is_empty() {
+        if new.is_empty() || Instant::now() >= deadline {
             break;
         }
-        signal(&new, "STOP");
+        let reached: Vec<u32> = new.iter().copied().filter(|pid| send(*pid, Signal::Stop)).collect();
+        // A program that starts a child right now still finishes that after the signal.
+        while !reached.iter().all(|pid| rests(*pid)) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         held.extend(new);
     }
-    signal(&held, "KILL");
+    signal(&held, Signal::Kill);
+}
+
+/// True for a process that is held, that ended or that is gone, so that it starts no child.
+fn rests(pid: u32) -> bool {
+    stat_fields(pid).and_then(|fields| fields.into_iter().next()).is_none_or(|state| ["T", "t", "Z", "X"].contains(&state.as_str()))
+}
+
+/// Asks these programs and all below them to end, and stops at once what still runs after `grace`.
+pub fn end_trees(roots: &[u32], grace: Duration) {
+    let table = children();
+    // The start of a process tells it from a later one with the same pid.
+    let mut asked: Vec<(u32, u64)> = roots.iter().flat_map(|pid| tree(*pid, &table)).filter_map(|pid| Some((pid, start_ticks(pid)?))).collect();
+    signal(&asked.iter().map(|(pid, _)| *pid).collect::<Vec<_>>(), Signal::Term);
+    let deadline = Instant::now() + grace;
+    loop {
+        asked.retain(|(pid, start)| start_ticks(*pid) == Some(*start));
+        if asked.is_empty() || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for (pid, _) in asked {
+        stop_tree(pid);
+    }
 }
 
 /// The longest time that a program stays busy after scratchcrew wrote it, and the time between tries.
@@ -234,37 +301,153 @@ pub fn spawn_written(command: &mut Command) -> std::io::Result<std::process::Chi
     }
 }
 
-/// Wait for a child, but not longer than `limit`. After that it is stopped with all
-/// programs below it and reaped, and the wait fails.
-pub fn wait_within(child: &mut std::process::Child, name: &str, limit: Duration) -> Result<ExitStatus> {
-    let start = Instant::now();
+/// The status of a child that ends before `deadline`, or None.
+pub fn wait_until(child: &mut std::process::Child, deadline: Instant) -> std::io::Result<Option<ExitStatus>> {
     loop {
-        if let Some(status) = child.try_wait().with_context(|| format!("cannot wait for {name}"))? {
-            return Ok(status);
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
         }
-        if start.elapsed() > limit {
-            stop_tree(child.id());
-            child.wait().with_context(|| format!("cannot wait for {name}"))?;
-            bail!("{name} took longer than {limit:?}");
+        if Instant::now() >= deadline {
+            return Ok(None);
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Wait for a child, but not longer than `limit`. After that it is stopped with all
+/// programs below it and reaped, and the wait fails.
+pub fn wait_within(child: &mut std::process::Child, name: &str, limit: Duration) -> Result<ExitStatus> {
+    let wait = || format!("cannot wait for {name}");
+    if let Some(status) = wait_until(child, Instant::now() + limit).with_context(wait)? {
+        return Ok(status);
+    }
+    stop_tree(child.id());
+    child.wait().with_context(wait)?;
+    bail!("{name} took longer than {limit:?}")
+}
+
+/// The time to read the last output of a program that ended just before its deadline.
+const LAST_OUTPUT: Duration = Duration::from_secs(1);
+
+/// An output of a child, read beside the wait for the child, which would else stop at a full pipe.
+pub struct Reading {
+    text: Arc<Mutex<Vec<u8>>>,
+    ended: std::sync::mpsc::Receiver<()>,
+}
+
+impl Reading {
+    pub fn of(mut stream: Option<impl std::io::Read + Send + 'static>) -> Reading {
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let (end, ended) = std::sync::mpsc::channel::<()>();
+        let into = text.clone();
+        std::thread::spawn(move || {
+            // Its drop at the end of the thread tells the end of the output.
+            let _end = end;
+            let mut part = [0; 8192];
+            // What came before an error is still the output.
+            while let Some(some) = stream_part(stream.as_mut(), &mut part) {
+                into.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).extend_from_slice(some);
+            }
+        });
+        Reading { text, ended }
+    }
+
+    /// The output of a child that ended. A program that it left behind can hold the output open, so this waits for
+    /// the end of the output until `deadline` only, and gives what came until then.
+    pub fn until(self, deadline: Instant) -> Vec<u8> {
+        let wait = deadline.saturating_duration_since(Instant::now()).max(LAST_OUTPUT);
+        #[expect(clippy::let_underscore_must_use, reason = "the end of the output and the end of the time both give what is there")]
+        let _ = self.ended.recv_timeout(wait);
+        std::mem::take(&mut *self.text.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+    }
+}
+
+/// The result of a thread that reads the output of a child that ended. It waits until `deadline`, as
+/// [`Reading::until`] does.
+pub fn joined<T>(thread: std::thread::JoinHandle<T>, name: &str, deadline: Instant) -> Result<T> {
+    let deadline = deadline.max(Instant::now() + LAST_OUTPUT);
+    while !thread.is_finished() {
+        if Instant::now() >= deadline {
+            bail!("{name} did not end: another program holds the output open");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    thread.join().map_err(|_panic| anyhow::anyhow!("{name} stopped by a fault"))
+}
+
+/// The next part of a stream, or None at its end.
+fn stream_part<'a>(stream: Option<&mut impl std::io::Read>, part: &'a mut [u8]) -> Option<&'a [u8]> {
+    let stream = stream?;
+    let count = loop {
+        match stream.read(part) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            read => break read.ok()?,
+        }
+    };
+    part.get(..count).filter(|part| !part.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The programs with `mark` among their arguments.
+    fn marked(mark: &str) -> usize {
+        table().children.into_values().flatten().filter(|pid| start_ticks(*pid).is_some() && cmdline(*pid).iter().any(|a| a == mark)).count()
+    }
+
     #[test]
     fn a_program_that_starts_children_all_the_time_is_stopped_with_all_of_them() {
-        // Each child has the mark of this test among its arguments, and the program starts many without a pause.
+        // Each child waits for the input that this test holds, so none outlives the test. The number is only a guard.
         let mark = format!("scratchcrew-stop-{}", std::process::id());
-        let mut program = Command::new("sh").args(["-c", "n=0; while [ $n -lt 200 ]; do sh -c 'sleep 30; :' \"$0\" & n=$((n+1)); done; wait", &mark]).spawn().unwrap();
-        std::thread::sleep(Duration::from_millis(50));
+        let script = "exec 3<&0; n=0; while [ $n -lt 1500 ]; do sh -c 'read -r x <&3' \"$0\" & n=$((n+1)); done; wait";
+        let mut program = Command::new("sh").args(["-c", script, &mark]).stdin(Stdio::piped()).spawn().unwrap();
+        let _input = program.stdin.take();
+        wait_for("the program starts children", || marked(&mark) > 1);
         stop_tree(program.id());
         program.wait().unwrap();
-        let left = table().children.into_values().flatten().filter(|pid| cmdline(*pid).contains(&mark)).count();
-        assert_eq!(left, 0);
+        assert_eq!(marked(&mark), 0);
+    }
+
+    #[test]
+    fn programs_that_are_asked_to_end_get_their_time_and_then_are_stopped() {
+        let dir = scratchcrew_testing::Folder::new("scratchcrew-end");
+        let wait = format!("touch \"$1\"; while [ -d '{}' ]; do sleep 0.05; done", dir.0.display());
+        for (at, trap, grace, cleaned) in [(0, "trap 'touch \"$1.clean\"; exit' TERM", 60, true), (1, "trap '' TERM", 0, false)] {
+            let ready = dir.join(at.to_string());
+            // The shell below is a second program, which a signal to the first alone would leave.
+            let script = format!("{trap}; sh -c '{}' sh \"$1.below\" & {wait}", wait.replace('\'', "'\\''"));
+            let mut program = Command::new("sh").args(["-c", &script, "sh"]).arg(&ready).spawn().unwrap();
+            let below = ready.with_extension("below");
+            wait_for("both programs run", || ready.exists() && below.exists());
+            let all = tree(program.id(), &children());
+            end_trees(&[program.id()], Duration::from_secs(grace));
+            program.wait().unwrap();
+            assert_eq!(ready.with_extension("clean").exists(), cleaned);
+            wait_for("no program of the tree is left", || all.iter().all(|pid| start_ticks(*pid).is_none()));
+        }
+    }
+
+    #[test]
+    fn an_output_that_a_program_left_behind_holds_open_is_read_until_the_deadline() {
+        let dir = scratchcrew_testing::Folder::new("scratchcrew-reading");
+        let read = |script: &str| {
+            let mut child = Command::new("sh").args(["-c", script]).arg(&dir.0).stdout(Stdio::piped()).spawn().unwrap();
+            let reading = Reading::of(child.stdout.take());
+            child.wait().unwrap();
+            String::from_utf8(reading.until(Instant::now())).unwrap()
+        };
+        let begin = Instant::now();
+        // The program that stays ends with the folder of this test.
+        assert_eq!(read("echo note; while [ -d \"$0\" ]; do sleep 0.05; done &"), "note\n");
+        assert!(begin.elapsed() < Duration::from_secs(30), "it does not wait for the program that stays");
+        assert_eq!(read("i=0; while [ $i -lt 20000 ]; do echo 0123456789; i=$((i+1)); done").len(), 220_000, "more than a pipe holds");
+        assert_eq!(Reading::of(None::<std::fs::File>).until(Instant::now()), b"");
+    }
+
+    #[test]
+    fn a_signal_never_goes_to_the_own_group_or_to_each_process() {
+        assert!([0, 1, u32::MAX].into_iter().all(|id| target(id).is_none()));
     }
 
     #[test]
@@ -334,7 +517,7 @@ mod tests {
         let found = tree(me, &children());
         assert!(found.contains(&child.id()), "{found:?}");
         assert!(age_seconds(child.id()).is_some_and(|a| a < 60.0));
-        signal(&[child.id()], "KILL");
+        signal(&[child.id()], Signal::Kill);
         child.wait().unwrap();
         assert_eq!(start_ticks(child.id()), None, "a process that is gone");
     }
@@ -348,7 +531,7 @@ mod tests {
         assert_eq!(group_tree(group, &table()).first(), Some(&group));
         assert!(resident_mb(&[std::process::id()]) > 0, "this test runs in memory");
         assert_eq!(resident_mb(&[u32::MAX]), 0, "a pid that is gone counts 0");
-        signal_group(group, "KILL");
+        signal_group(group, Signal::Kill);
         leader.wait().unwrap();
     }
 

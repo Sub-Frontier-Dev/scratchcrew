@@ -157,7 +157,7 @@ pub fn open(view: &View, until: u32) -> Result<Option<u32>> {
     match connect(&mut holder, &forwards) {
         Ok(()) => Ok(Some(holder.id())),
         Err(error) => {
-            procs::signal(&[holder.id()], "KILL");
+            procs::signal(&[holder.id()], procs::Signal::Kill);
             #[expect(clippy::let_underscore_must_use, reason = "the holder is stopped already, and the error that counts is the one above")]
             let _ = holder.wait();
             Err(error)

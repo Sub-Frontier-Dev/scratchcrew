@@ -9,7 +9,6 @@
 //! a worker can end tool calls at the same time. Each agent is one session id of the hook input.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
@@ -27,6 +26,7 @@ use super::commands::{archives, command_of, reads_by_hand, searched_name, unknow
 use super::later::{self, Coming};
 use super::made_from::last_change;
 use super::provider::BuildFiles;
+use scratchcrew_base::procs::{Reading, wait_within};
 use scratchcrew_base::run_dir::RunDir;
 
 /// The most names of one answer that are looked up.
@@ -155,13 +155,10 @@ pub fn for_worker(command: &str, rest: &[String]) -> Vec<String> {
     [command.to_string(), "--for-worker".into()].into_iter().chain(rest.iter().cloned()).collect()
 }
 
-/// The time to read the last output of a program that ended just before its limit.
-const LAST_OUTPUT: Duration = Duration::from_secs(1);
-
 /// The output of a program that ended with status 0, or None. The program stays in the process
 /// group of the hook, so a stop of the hook by crewhand stops it too. A program that does not end in
-/// `limit` is stopped with each process below it. A process that it left behind can keep the output open, and
-/// nobody waits for that longer than `limit` either.
+/// `limit` is stopped with each process below it. A process that it left behind can keep the output open. That
+/// ends the wait at `limit` too, and the output until then counts.
 fn run(program: &Path, args: &[String], folder: &Path, env: &[(&str, Option<&str>)], limit: Duration) -> Option<String> {
     let mut command = Command::new(program);
     command.args(args).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -172,20 +169,10 @@ fn run(program: &Path, args: &[String], folder: &Path, env: &[(&str, Option<&str
         };
     }
     let mut child = command.spawn().ok()?;
-    let mut stdout = child.stdout.take()?;
-    // The output is read while the program runs, so that a full pipe cannot stop it.
-    let (send, text) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut text = String::new();
-        #[expect(clippy::let_underscore_must_use, reason = "a broken pipe only ends the text early")]
-        let _ = stdout.read_to_string(&mut text);
-        #[expect(clippy::let_underscore_must_use, reason = "nobody waits for the output of a program that was stopped")]
-        let _ = send.send(text);
-    });
-    let started = Instant::now();
-    let status = scratchcrew_base::procs::wait_within(&mut child, "a program of the notes", limit).ok()?;
-    let text = text.recv_timeout(limit.saturating_sub(started.elapsed()).max(LAST_OUTPUT)).ok()?;
-    status.success().then(|| text.trim().to_string())
+    let deadline = Instant::now() + limit;
+    let output = Reading::of(child.stdout.take());
+    let status = wait_within(&mut child, "a program of the notes", limit).ok()?;
+    status.success().then(|| String::from_utf8_lossy(&output.until(deadline)).trim().to_string())
 }
 
 /// The texts of the notes, from `worker/prompts/index-notes.md`.

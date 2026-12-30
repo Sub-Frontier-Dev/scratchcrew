@@ -85,11 +85,7 @@ fn commands_in(delegate: u32, children: &std::collections::HashMap<u32, Vec<u32>
 
 pub(crate) fn end_commands(delegate: u32) -> Vec<Running> {
     let running = commands(delegate);
-    let children = procs::children();
-    let all: Vec<u32> = running.iter().flat_map(|r| procs::tree(r.pid, &children)).collect();
-    procs::signal(&all, "TERM");
-    std::thread::sleep(std::time::Duration::from_secs(3));
-    procs::signal(&all, "KILL");
+    procs::end_trees(&running.iter().map(|command| command.pid).collect::<Vec<_>>(), std::time::Duration::from_secs(3));
     running
 }
 
@@ -236,7 +232,7 @@ pub fn note(worker_dir: &std::path::Path, id: &str, text: &str) -> Result<String
     let message = scratchcrew_base::prompts::note(worker_dir, "stop-note", text)?;
     std::fs::write(scratchcrew_base::run_dir::RunDir(run.into()).stop_note(), message)?;
     end_commands(pid);
-    procs::signal(&[top], "TERM");
+    procs::signal(&[top], procs::Signal::Term);
     Ok(noted(id))
 }
 

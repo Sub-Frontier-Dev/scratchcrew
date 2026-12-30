@@ -364,7 +364,11 @@ impl Indexer {
 
     /// The look before a new process for questions.
     async fn may_start(&self) -> Result<memory::Stays> {
-        Ok(self.memory.stays(&self.daemon_for_question().await?))
+        let daemon = self.daemon_for_question().await?;
+        if let memory::Daemon::Unlocked(why) = &daemon {
+            tracing::warn!("nobody can look for the daemon of the graph program: {why}");
+        }
+        Ok(memory::stays(&daemon))
     }
 
     /// The same for a job, which waits until the daemon runs or its start failed.

@@ -239,25 +239,30 @@ pub fn signal(pids: &[u32], signal: Signal) {
 /// as one that waits for a disk, or one of another user takes longer than some milliseconds.
 const HOLD_LIMIT: Duration = Duration::from_secs(2);
 
-/// Stops a program at once together with each program below it. A list of the programs alone misses a child that
-/// starts after the list, so each program is held first, until the list has no new one. A program whose parent
-/// ended before is no longer below it, and stays.
+/// Stops a program at once together with each program below it, see [`stop_trees`].
 pub fn stop_tree(pid: u32) {
-    let deadline = Instant::now() + HOLD_LIMIT;
-    let mut held: Vec<u32> = Vec::new();
+    stop_trees(&[pid], HOLD_LIMIT);
+}
+
+/// Stops these programs together with each program below them. A list of the programs alone misses a child that
+/// starts after the list, so each program is held first, until the list has no new one. After `limit` it holds no
+/// more and stops what it found. A program whose parent ended before is no longer below it, and stays.
+fn stop_trees(roots: &[u32], limit: Duration) {
+    let deadline = Instant::now() + limit;
+    let mut found: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
     loop {
-        let new: Vec<u32> = tree(pid, &children()).into_iter().filter(|pid| !held.contains(pid)).collect();
+        let table = children();
+        let new: Vec<u32> = roots.iter().flat_map(|pid| tree(*pid, &table)).filter(|pid| found.insert(*pid)).collect();
         if new.is_empty() || Instant::now() >= deadline {
             break;
         }
-        let reached: Vec<u32> = new.iter().copied().filter(|pid| send(*pid, Signal::Stop)).collect();
+        let reached: Vec<u32> = new.into_iter().filter(|pid| send(*pid, Signal::Stop)).collect();
         // A program that starts a child right now still finishes that after the signal.
         while !reached.iter().all(|pid| rests(*pid)) && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(1));
         }
-        held.extend(new);
     }
-    signal(&held, Signal::Kill);
+    signal(&found.into_iter().collect::<Vec<_>>(), Signal::Kill);
 }
 
 /// True for a process that is held, that ended or that is gone, so that it starts no child.
@@ -279,9 +284,7 @@ pub fn end_trees(roots: &[u32], grace: Duration) {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    for (pid, _) in asked {
-        stop_tree(pid);
-    }
+    stop_trees(&asked.iter().map(|(pid, _)| *pid).collect::<Vec<_>>(), HOLD_LIMIT);
 }
 
 /// The longest time that a program stays busy after scratchcrew wrote it, and the time between tries.
@@ -331,13 +334,15 @@ const LAST_OUTPUT: Duration = Duration::from_secs(1);
 
 /// An output of a child, read beside the wait for the child, which would else stop at a full pipe.
 pub struct Reading {
-    text: Arc<Mutex<Vec<u8>>>,
+    /// None once nobody wants the output any more. The thread then still reads, so that a program that was left
+    /// behind goes on, but it keeps nothing.
+    text: Arc<Mutex<Option<Vec<u8>>>>,
     ended: std::sync::mpsc::Receiver<()>,
 }
 
 impl Reading {
     pub fn of(mut stream: Option<impl std::io::Read + Send + 'static>) -> Reading {
-        let text = Arc::new(Mutex::new(Vec::new()));
+        let text = Arc::new(Mutex::new(Some(Vec::new())));
         let (end, ended) = std::sync::mpsc::channel::<()>();
         let into = text.clone();
         std::thread::spawn(move || {
@@ -346,7 +351,9 @@ impl Reading {
             let mut part = [0; 8192];
             // What came before an error is still the output.
             while let Some(some) = stream_part(stream.as_mut(), &mut part) {
-                into.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).extend_from_slice(some);
+                if let Some(text) = into.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_mut() {
+                    text.extend_from_slice(some);
+                }
             }
         });
         Reading { text, ended }
@@ -358,7 +365,7 @@ impl Reading {
         let wait = deadline.saturating_duration_since(Instant::now()).max(LAST_OUTPUT);
         #[expect(clippy::let_underscore_must_use, reason = "the end of the output and the end of the time both give what is there")]
         let _ = self.ended.recv_timeout(wait);
-        std::mem::take(&mut *self.text.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+        self.text.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take().unwrap_or_default()
     }
 }
 
@@ -406,7 +413,18 @@ mod tests {
         wait_for("the program starts children", || marked(&mark) > 1);
         stop_tree(program.id());
         program.wait().unwrap();
-        assert_eq!(marked(&mark), 0);
+        // A stopped program needs a moment to end. One that was missed waits for the input of this test for ever.
+        wait_for("no program is left", || marked(&mark) == 0);
+    }
+
+    #[test]
+    fn programs_are_stopped_also_after_the_time_to_hold_them() {
+        let mut program = Command::new("sh").args(["-c", "sleep 60 & sleep 60"]).spawn().unwrap();
+        wait_for("both programs below it run", || tree(program.id(), &children()).len() == 3);
+        let all = tree(program.id(), &children());
+        stop_trees(&[program.id()], Duration::ZERO);
+        program.wait().unwrap();
+        wait_for("no program of the tree is left", || all.iter().all(|pid| start_ticks(*pid).is_none()));
     }
 
     #[test]

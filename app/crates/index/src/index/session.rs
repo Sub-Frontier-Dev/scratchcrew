@@ -101,13 +101,16 @@ pub struct Pool {
     /// One permit for each slot, so that a query waits for any free slot, not for one that a
     /// long query holds.
     free: tokio::sync::Semaphore,
-    broken: std::sync::atomic::AtomicBool,
+    /// The last start that failed. No process starts again for `pause` after it, so that a program that runs no
+    /// server does not cost each query a try.
+    broken: std::sync::Mutex<Option<std::time::Instant>>,
+    pause: std::time::Duration,
     listed: tokio::sync::OnceCell<Vec<Value>>,
 }
 
 impl Default for Pool {
     fn default() -> Pool {
-        Pool { slots: Default::default(), free: tokio::sync::Semaphore::new(SESSIONS), broken: Default::default(), listed: Default::default() }
+        Pool { slots: Default::default(), free: tokio::sync::Semaphore::new(SESSIONS), broken: Default::default(), pause: super::memory::AGAIN, listed: Default::default() }
     }
 }
 
@@ -130,7 +133,7 @@ impl Pool {
     /// Keep one process running, if none runs yet. The daemon of the graph program ends with its last client,
     /// unless it is a permanent one, and a build with many jobs then waits for a new daemon again and again.
     pub async fn hold(&self, tool: &Path) {
-        if self.broken.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.is_broken() {
             return;
         }
         // Without a free permit, each slot serves a query, so processes run.
@@ -144,13 +147,17 @@ impl Pool {
         }
     }
 
-    /// A new process for a slot. After a start that failed, no further one is tried.
+    fn is_broken(&self) -> bool {
+        self.broken.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_some_and(|at| at.elapsed() < self.pause)
+    }
+
+    /// A new process for a slot. After a start that failed, none is tried for a while.
     async fn start(&self, tool: &Path) -> Option<Live> {
         match Live::start(tool).await {
             Ok(live) => Some(live),
             Err(error) => {
                 tracing::warn!("the graph program runs no server for queries, so each query starts it: {error:#}");
-                self.broken.store(true, std::sync::atomic::Ordering::Relaxed);
+                *self.broken.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(std::time::Instant::now());
                 None
             }
         }
@@ -170,7 +177,7 @@ impl Pool {
     }
 
     async fn request(&self, tool: &Path, method: &str, params: Value) -> Option<Value> {
-        if self.broken.load(std::sync::atomic::Ordering::Relaxed) {
+        if self.is_broken() {
             return None;
         }
         let _permit = self.free.acquire().await.ok()?;
@@ -255,7 +262,7 @@ for line in sys.stdin:
         let plain = program(&dir, "plain", "#!/bin/sh\nexit 1\n");
         let without = Pool::default();
         assert!(without.call(&plain, "search_graph", &json!({})).await.is_none());
-        assert!(without.broken.load(std::sync::atomic::Ordering::Relaxed), "it does not try again for each query");
+        assert!(without.is_broken(), "it does not try again for each query");
     }
 
     #[tokio::test]
@@ -279,6 +286,10 @@ for line in sys.stdin:
         without.hold(&plain).await;
         assert!(without.slots[0].lock().await.is_none());
         assert_eq!(std::fs::read_to_string(dir.join("plain.starts")).unwrap(), "start\n");
+        // A start can fail for a moment only, as during an update of the program.
+        let later = Pool { pause: std::time::Duration::ZERO, ..Pool::default() };
+        later.hold(&dir.join("not-there-yet")).await;
+        assert!(later.call(&server, "search_graph", &json!({})).await.is_some());
     }
 
     #[tokio::test]

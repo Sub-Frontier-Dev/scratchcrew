@@ -44,10 +44,10 @@ fn call_limit(seconds: u64) -> Duration {
 }
 
 /// The time limit of one call of the tool ask_planner, for a planner with the limit `seconds`:
-/// after the wait and the planners of the whole `scratchcrew ask`, so that the answer of a stopped
+/// after the wait, the planners of the whole `scratchcrew ask` and their time to end, so that the answer of a stopped
 /// planner still comes back.
 pub fn tool_seconds(seconds: u64) -> u64 {
-    (QUEUE + call_limit(seconds) * PLANNERS).as_secs() + 60
+    (QUEUE + (call_limit(seconds) + PLANNER_GRACE) * PLANNERS).as_secs() + 60
 }
 
 fn lock_until(path: &Path, deadline: Instant) -> Result<Option<scratchcrew_base::flock::Held>> {
@@ -547,7 +547,7 @@ mod tests {
         assert!(lock_until(&path, Instant::now() + Duration::from_secs(5)).unwrap().is_some());
         for seconds in [60, 900, 3600] {
             // The tool outlives the wait and both planners, each with its whole limit.
-            assert!(Duration::from_secs(tool_seconds(seconds)) > QUEUE + call_limit(seconds) * PLANNERS);
+            assert!(Duration::from_secs(tool_seconds(seconds)) > QUEUE + (call_limit(seconds) + PLANNER_GRACE) * PLANNERS);
         }
     }
 }

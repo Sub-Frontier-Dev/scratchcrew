@@ -135,7 +135,7 @@ impl Harness<'_> {
             // crewhand stops its commands itself. Only one that hangs is stopped with all below it.
             procs::signal(&[child.id()], "TERM");
             if wait_until(&mut child, Instant::now() + GRACE)?.is_none() {
-                procs::signal(&procs::tree(child.id(), &procs::children()), "KILL");
+                procs::stop_tree(child.id());
                 child.wait()?;
             }
             return Ok(LIMIT_REACHED);

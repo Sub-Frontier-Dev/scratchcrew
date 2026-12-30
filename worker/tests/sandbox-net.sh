@@ -77,9 +77,11 @@ out=$(box writes "$(get "127.0.0.1:$closed")" SCRATCHCREW_SANDBOX_SETTINGS="$dir
 [ "$out" = unreachable ] || fail "a variable other than 1 or 0 does not keep the own network: $out"
 echo "ok: the commands reach the proxy and the named ports of the computer only"
 
-# A server of the computer on all its addresses is not reachable through the address of the
-# computer either: pasta gives the namespace a copy of that address, so it leads back inside.
-address=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+# A server of the computer on all its addresses is not reachable through the main address of the
+# computer either: pasta gives the namespace a copy of that address, so it leads back inside. It copies
+# the interface of the default route only. docs/isolation.md names the other addresses, such as a VPN.
+device=$(ip -4 route show default 2>/dev/null | sed -n '1s/.* dev \([^ ]*\).*/\1/p')
+address=$([ -z "$device" ] || ip -4 -o addr show dev "$device" scope global | awk '{print $4}' | cut -d/ -f1 | head -1)
 if [ -n "$address" ]; then
   wide=$(free_port)
   timeout 30 python3 -m http.server "$wide" --bind 0.0.0.0 -d "$dir/www" >/dev/null 2>&1 &

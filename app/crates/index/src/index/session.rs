@@ -179,17 +179,11 @@ impl Pool {
     }
 
     async fn request(&self, tool: &Path, method: &str, params: Value) -> Option<Value> {
-        if self.is_broken() {
-            return None;
-        }
         let _permit = self.free.acquire().await.ok()?;
-        // Another query can have found that out during the wait.
-        if self.is_broken() {
-            return None;
-        }
         // The permit leaves at least one slot free.
         let mut slot = self.slots.iter().find_map(|s| s.try_lock().ok())?;
-        if slot.is_none() {
+        // A start that failed says nothing about a process that runs.
+        if slot.is_none() && !self.is_broken() {
             *slot = self.start(tool).await;
         }
         let live = slot.as_mut()?;
@@ -299,6 +293,10 @@ for line in sys.stdin:
         const { assert!(SESSIONS == 4, "one query more than slots") };
         tokio::join!(query(), query(), query(), query(), query());
         assert_eq!(std::fs::read_to_string(dir.join("silent.starts")).unwrap().lines().count(), SESSIONS);
+        let half = Pool::default();
+        half.hold(&server).await;
+        *half.broken.lock().unwrap() = Some(std::time::Instant::now());
+        assert!(half.call(&server, "search_graph", &json!({})).await.is_some(), "the process that runs still answers");
         // A start can fail for a moment only, as during an update of the program.
         let later = Pool { pause: std::time::Duration::ZERO, ..Pool::default() };
         later.hold(&dir.join("not-there-yet")).await;

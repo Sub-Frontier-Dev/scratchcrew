@@ -400,6 +400,11 @@ impl Indexer {
             if let Some(refusal) = memory::refusal(&daemon) {
                 return Err(memory::Refused(refusal).into());
             }
+            if !matches!(daemon, memory::Daemon::Limited(_)) {
+                let (pool, tool) = (self.graph.clone(), self.tool.clone());
+                // Beside the job, which needs no answer of this process.
+                tokio::spawn(async move { pool.hold(&tool).await });
+            }
             daemon
         } else {
             self.daemon_for_question().await?

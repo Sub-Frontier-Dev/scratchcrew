@@ -40,7 +40,7 @@ const SCOPE_END: Duration = Duration::from_secs(2);
 const CGROUPS: &str = "/sys/fs/cgroup";
 /// After a failure, scratchcrew asks systemd again only after this time, so that not each question
 /// waits for the same failure.
-const AGAIN: Duration = Duration::from_secs(60);
+pub(super) const AGAIN: Duration = Duration::from_secs(60);
 
 /// The limit in MB for a setting and a total memory. None means no limit, which only the setting
 /// 0 asks for. A setting that is no number gives the default share, as no setting does, so that a

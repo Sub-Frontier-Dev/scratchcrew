@@ -62,11 +62,12 @@ fn check_with(tool: &Path, first: &[&std::ffi::OsStr]) -> Found {
         Ok(child) => child,
         Err(e) => return Found::Broken(format!("it does not start: {e}")),
     };
+    let deadline = std::time::Instant::now() + VERSION_LIMIT;
     let out = scratchcrew_base::procs::Reading::of(child.stdout.take());
     if let Err(e) = scratchcrew_base::procs::wait_within(&mut child, "its --version", VERSION_LIMIT) {
         return Found::Broken(format!("{e:#}"));
     }
-    let out = String::from_utf8_lossy(&out.until(std::time::Instant::now())).into_owned();
+    let out = String::from_utf8_lossy(&out.until(deadline)).into_owned();
     match version_in(&out) {
         None => Found::Broken(format!("its --version names no version: {}", out.trim())),
         Some(version) if version < LOWEST => Found::Old(version),

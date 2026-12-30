@@ -172,7 +172,7 @@
         "--run",
         "/RUN"
       ],
-      "timeout_secs": 6060,
+      "timeout_secs": 6100,
       "helpers": false
     }
   ]

@@ -330,7 +330,7 @@ async fn a_lookup_does_not_wait_longer_than_its_limit_for_the_graph_of_its_work_
     let catalog: Catalog = patient.settled(&tree).await.unwrap().unwrap();
     assert_eq!((catalog.project.as_str(), catalog.lender), ("repo-coder-1", None));
     std::fs::remove_file(bed.graph.0.join("slow")).unwrap();
-    let looked = short.lookup_in(Some(&tree), &bed.home(), "Mine", &texts()).await.unwrap().text;
+    let looked = patient.lookup_in(Some(&tree), &bed.home(), "Mine", &texts()).await.unwrap().text;
     assert!(looked.contains("no definition"), "an empty result of the own graph: {looked}");
     assert_eq!(bed.built(), ["repo", "coder-1"]);
 }

@@ -160,7 +160,8 @@ async fn a_lookup_gets_sources_that_are_not_downloaded_and_says_if_it_cannot() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lookup_out_of_time_never_says_that_the_name_is_wrong() {
-    let within = Some(Duration::from_millis(600));
+    // The job waits for the test, and the limit leaves a slow computer the time to come to its library.
+    let within = Some(Duration::from_secs(5));
     let bed = Bed::with(&["deep"]).await;
     let job = bed.job(&["deep"]).await;
     let said = bed.lookup(&bed.other(within), "Deep").await;
@@ -170,7 +171,7 @@ async fn a_lookup_out_of_time_never_says_that_the_name_is_wrong() {
     assert!(found.contains("is being indexed now") && !found.contains("The name is wrong"), "{found}");
     bed.release();
     job.await.unwrap().unwrap();
-    assert!(bed.lookup(&bed.other(within), "Deep").await.contains(FOUND));
+    assert!(bed.lookup(&bed.other(None), "Deep").await.contains(FOUND));
 
     // The provider still says what `meta` brings.
     let bed = Bed::with(&["deep"]).await;

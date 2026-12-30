@@ -90,21 +90,24 @@ mod tests {
         assert_eq!(text, "quick\n");
         assert!(!dir.join("a.out").exists(), "the file of an output that was read is removed");
 
-        let begin = Instant::now();
-        let Some(Started::Later(slow)) = start(&mut shell("sleep 1; echo slow"), &dir.join("b.out"), "b", "s1", Duration::from_millis(200)) else {
-            panic!("a long program runs on")
-        };
-        assert!(begin.elapsed() < Duration::from_secs(1), "the caller waits only the short time");
-        let Some(Started::Later(other)) = start(&mut shell("sleep 1; echo other"), &dir.join("c.out"), "c", "s2", Duration::from_millis(200)) else {
-            panic!("a long program runs on")
-        };
+        // Both wait for this test, so an answer shows that the caller waits only the short time.
+        let go = dir.join("go");
+        let waits = |text: &str| shell(&format!("while [ -d '{}' ] && [ ! -e '{}' ]; do sleep 0.05; done; echo {text}", dir.0.display(), go.display()));
+        let Some(Started::Later(slow)) = start(&mut waits("slow"), &dir.join("b.out"), "b", "s1", Duration::from_millis(200)) else { panic!("a long program runs on") };
+        let Some(Started::Later(other)) = start(&mut waits("other"), &dir.join("c.out"), "c", "s2", Duration::from_millis(200)) else { panic!("a long program runs on") };
         let mut coming = vec![slow, other];
         assert!(take_ended(&mut coming, "s1").is_empty(), "a program that still runs is not taken");
         assert_eq!(coming.len(), 2);
-        std::thread::sleep(Duration::from_millis(1500));
-        assert_eq!(take_ended(&mut coming, "s1"), [("b".to_string(), "slow\n".to_string())]);
+        std::fs::write(&go, "").unwrap();
+        let ended = |coming: &mut Vec<Coming>, session: &str| {
+            (0..1200).find_map(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                Some(take_ended(coming, session)).filter(|ended| !ended.is_empty())
+            })
+        };
+        assert_eq!(ended(&mut coming, "s1").unwrap(), [("b".to_string(), "slow\n".to_string())]);
         assert_eq!(coming.iter().map(|c| c.library.as_str()).collect::<Vec<_>>(), ["c"], "the library of another agent waits for that agent");
-        assert_eq!(take_ended(&mut coming, "s2"), [("c".to_string(), "other\n".to_string())]);
+        assert_eq!(ended(&mut coming, "s2").unwrap(), [("c".to_string(), "other\n".to_string())]);
 
         assert!(start(&mut Command::new(dir.join("no-such-program")), &dir.join("d.out"), "d", "s1", Duration::from_secs(1)).is_none(), "a program that does not start");
     }

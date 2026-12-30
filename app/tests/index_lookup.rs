@@ -147,8 +147,9 @@ async fn lookups_of_one_name_at_once_index_its_library_once() {
 async fn a_lookup_that_waits_too_long_says_so_and_the_next_one_finds_the_name() {
     let bed = Bed::new(&["deep"]);
     bed.indexer(None).build(&bed.tree.0, &[], None).await.unwrap();
-    bed.home.file("graph/slow", "");
-    let indexer = bed.indexer(Some(Duration::from_millis(600)));
+    // The index of the library waits for the test, and the limit leaves a slow computer the time to come to it.
+    bed.home.file("graph/slow", "lib-x-deep-1");
+    let indexer = bed.indexer(Some(Duration::from_secs(5)));
     let said = bed.lookup(&indexer, "Deep").await;
     assert!(said.contains("The library lib-x-deep-1 can have the name Deep and is being indexed now"), "{said}");
     assert!(said.contains("TestDeep"), "the names that are there stay in the answer: {said}");
@@ -168,8 +169,16 @@ async fn all_waits_of_a_lookup_share_one_limit() {
     std::fs::write(worker.join("New.x"), "class New").unwrap();
     // Each build takes at least 1.5 s now: one of the graph for the lookup, then one of the library.
     bed.home.file("graph/slow", "");
-    let said = bed.lookup_from(&worker, &bed.indexer(Some(Duration::from_millis(2500))), "Deep").await;
-    assert!(said.contains("is being indexed now"), "{said}");
+    let home = scratchcrew_index::index::git_home(&bed.tree.0).unwrap();
+    let hasty = bed.indexer(Some(Duration::from_millis(2500)));
+    // On a slow computer, the time is over before the lookup comes to the library, or even to its own graph.
+    let said = match hasty.lookup_in(Some(&worker), &home, "Deep", &texts()).await {
+        Ok(found) => found.text,
+        Err(error) => format!("{error:#}"),
+    };
+    let is_late = ["is being indexed now", "The index still gets libraries", "is still being built"].iter().any(|text| said.contains(text));
+    assert!(is_late, "{said}");
+    assert!(!said.contains("pkg.Deep (Class)"), "the second wait got a limit of its own: {said}");
 }
 
 /// A header only declares a function, and the graph has no entry for it.

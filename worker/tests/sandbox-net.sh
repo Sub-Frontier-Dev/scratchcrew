@@ -89,6 +89,8 @@ if [ -n "$address" ]; then
   through=$(box writes "$(get "$address:$wide")")
   [ "$through" = unreachable ] || fail "a server of the computer answers through the address $address: $through"
   echo "ok: the address of the computer does not lead to its servers"
+else
+  echo "note: no default route or no IPv4 address on it, so the address of the computer is not tested"
 fi
 
 # Fail closed: without its namespace, no command runs.

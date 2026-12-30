@@ -9,8 +9,11 @@ use scratchcrew_testing::Folder;
 
 /// What the stand-in of `systemd-run` writes when it starts the daemon.
 const STARTED: &str = "the daemon starts in the scope";
-/// A start that works: the scope then has a group with a process, that of this test.
-const WORKS: &str = r#"sed -n 's/^0:://p' /proc/self/cgroup > "${0%/*}/group""#;
+/// A start that works: a daemon then runs in the group of the scope, until the folder of the test is gone.
+const WORKS: &str = r#"sh -c 'while [ -e "$0" ]; do sleep 0.2; done' "$0" --cbm-daemon-internal &
+sed -n 's/^0:://p' /proc/self/cgroup > "${0%/*}/group""#;
+/// A scope that systemd still knows, without a process in it.
+const REST: &str = r#"echo /no-such-group > "${0%/*}/group""#;
 
 /// A computer without a running daemon. Its `systemd-run` and its graph program write each call into one file.
 struct Computer {
@@ -88,6 +91,15 @@ fn a_failed_start_refuses_a_job_and_lets_a_question_pass() {
         assert_eq!(job.count(JOB), 0, "{:?}", job.calls);
         assert!(job.said.contains(why) && job.said.contains("SCRATCHCREW_INDEX_MEMORY_MB=0"), "{}", job.said);
     }
+}
+
+#[test]
+fn a_new_daemon_starts_only_after_the_end_of_the_old_scope() {
+    let ends = format!("{REST}; {{ sleep 0.5; rm \"${{0%/*}}/group\"; }} &");
+    let done = Computer::new(&ends, WORKS).run("index", "4000");
+    assert!(done.count(STARTED) == 1 && done.count(JOB) > 0, "{:?} {}", done.calls, done.said);
+    let done = Computer::new(REST, WORKS).run("index", "4000");
+    assert!(done.count(STARTED) == 0 && done.count(JOB) == 0 && done.said.contains("processes of an earlier daemon"), "{:?} {}", done.calls, done.said);
 }
 
 #[test]

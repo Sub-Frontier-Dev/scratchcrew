@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use scratchcrew_base::procs::wait_within;
 
 /// The share of the memory of the computer that the graph program gets, in percent.
@@ -34,6 +34,10 @@ const DAEMON_ARG: &str = "--cbm-daemon-internal";
 const START_LIMIT: Duration = Duration::from_secs(30);
 /// The longest wait for an answer of systemd.
 const SYSTEMD_LIMIT: Duration = Duration::from_secs(10);
+/// The longest wait for the end of a scope without a daemon.
+const SCOPE_END: Duration = Duration::from_secs(2);
+/// The control groups of this computer (cgroup v2).
+const CGROUPS: &str = "/sys/fs/cgroup";
 /// After a failure, scratchcrew asks systemd again only after this time, so that not each question
 /// waits for the same failure.
 const AGAIN: Duration = Duration::from_secs(60);
@@ -95,7 +99,7 @@ fn refuses(limit: Option<u64>, groups: &[String], scopes: impl FnOnce() -> Scope
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Scopes {
     Work,
-    /// It cannot, as in most containers.
+    /// It cannot, as in most containers, or the computer has no cgroup v2, which the limit needs.
     Missing,
     /// It gave no answer in time, so a limit can still be possible.
     Unknown,
@@ -112,6 +116,9 @@ impl Scopes {
 }
 
 fn scopes() -> Scopes {
+    if !Path::new(CGROUPS).join("cgroup.controllers").exists() {
+        return Scopes::Missing;
+    }
     static LAST: Mutex<Option<(Instant, Scopes)>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some((_, scopes)) = last.filter(|(at, scopes)| scopes.holds(at.elapsed())) {
@@ -146,8 +153,7 @@ fn daemons(tool: &Path) -> Vec<String> {
         if std::fs::read_link(entry.path().join("exe")).ok().as_deref() != Some(tool.as_path()) {
             continue;
         }
-        let Ok(arguments) = std::fs::read(entry.path().join("cmdline")) else { continue };
-        if arguments.split(|b| *b == 0).any(|a| a == DAEMON_ARG.as_bytes())
+        if is_daemon(&entry.path())
             && let Ok(text) = std::fs::read_to_string(entry.path().join("cgroup"))
             && let Some(group) = cgroup_of(&text)
         {
@@ -155,6 +161,11 @@ fn daemons(tool: &Path) -> Vec<String> {
         }
     }
     found
+}
+
+/// Whether the process with this folder in /proc has the argument of a daemon of the graph program.
+fn is_daemon(process: &Path) -> bool {
+    std::fs::read(process.join("cmdline")).is_ok_and(|arguments| arguments.split(|b| *b == 0).any(|a| a == DAEMON_ARG.as_bytes()))
 }
 
 #[derive(Debug, PartialEq)]
@@ -228,8 +239,10 @@ impl Limit {
 /// Start the daemon in the scope, and give the folder of its control group.
 fn start(tool: &Path, mb: u64) -> Result<PathBuf> {
     // `daemons` does not know the daemon of a script around the graph program, but the scope has it.
-    if let Some(folder) = scope_folder()? {
-        return Ok(folder);
+    match settled_scope()? {
+        Scope::Runs(folder) => return Ok(folder),
+        Scope::Rest => bail!("{SCOPE} still has processes of an earlier daemon"),
+        Scope::Gone => {}
     }
     let mut command = Command::new("systemd-run");
     command.args(scope_args(mb)).arg(tool).args(["daemon", "start"]);
@@ -237,15 +250,55 @@ fn start(tool: &Path, mb: u64) -> Result<PathBuf> {
     let mut child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().context("cannot run systemd-run")?;
     let status = wait_within(&mut child, "the start of the daemon", START_LIMIT)?;
     ensure!(status.success(), "the start of the daemon failed ({status})");
-    scope_folder()?.context("the daemon ended at once")
+    match settled_scope()? {
+        Scope::Runs(folder) => Ok(folder),
+        Scope::Gone | Scope::Rest => bail!("the daemon ended at once"),
+    }
 }
 
 fn folder_of(group: &str) -> PathBuf {
-    Path::new("/sys/fs/cgroup").join(group.trim_start_matches('/'))
+    Path::new(CGROUPS).join(group.trim_start_matches('/'))
 }
 
-/// The folder of the control group of the scope, if a process runs in it.
-fn scope_folder() -> Result<Option<PathBuf>> {
+/// The scope of the daemon, as systemd and its control group show it.
+#[derive(Debug, PartialEq)]
+enum Scope {
+    /// systemd does not know it, so a new one can start.
+    Gone,
+    /// systemd still knows it, but no daemon runs in it: it ends now, or a child outlived the daemon.
+    Rest,
+    /// A daemon runs in it. The folder of its control group.
+    Runs(PathBuf),
+}
+
+impl Scope {
+    /// `group` is the control group that systemd names, empty without one, and `processes` the content
+    /// of its `cgroup.procs`.
+    fn of(group: &str, processes: &str, is_daemon: impl Fn(&str) -> bool) -> Scope {
+        if group.is_empty() {
+            Scope::Gone
+        } else if processes.lines().any(is_daemon) {
+            Scope::Runs(folder_of(group))
+        } else {
+            Scope::Rest
+        }
+    }
+}
+
+/// The scope after a short wait for its end. systemd still knows a scope for a moment after its last
+/// process ended, and no new one with this name can start in that time.
+fn settled_scope() -> Result<Scope> {
+    let begin = Instant::now();
+    loop {
+        let scope = scope()?;
+        if scope != Scope::Rest || begin.elapsed() > SCOPE_END {
+            return Ok(scope);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn scope() -> Result<Scope> {
     let mut show = Command::new("systemctl");
     show.args(["--user", "show", "--value", "--property=ControlGroup", SCOPE]);
     let mut child = show.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("cannot run systemctl")?;
@@ -253,8 +306,9 @@ fn scope_folder() -> Result<Option<PathBuf>> {
     ensure!(status.success(), "systemctl failed ({status})");
     // One short line, so it never fills the pipe before the end.
     let group = std::io::read_to_string(child.stdout.take().context("no output of systemctl")?).context("cannot read the output of systemctl")?;
-    let folder = Some(group.trim()).filter(|group| !group.is_empty()).map(folder_of);
-    Ok(folder.filter(|folder| std::fs::read_to_string(folder.join("cgroup.procs")).is_ok_and(|processes| !processes.trim().is_empty())))
+    // The folder goes away together with the scope, so one that is not there has no process.
+    let processes = std::fs::read_to_string(folder_of(group.trim()).join("cgroup.procs")).unwrap_or_default();
+    Ok(Scope::of(group.trim(), &processes, |pid| is_daemon(&Path::new("/proc").join(pid))))
 }
 
 /// Wait for the lock of the start of the daemon in the folder `state`. A file lock holds for all
@@ -276,9 +330,9 @@ pub fn scope_args(mb: u64) -> Vec<String> {
     args
 }
 
-/// The answer that refuses an index job when the daemon runs outside the limit, when it did not start
-/// within the limit, or when scratchcrew cannot tell where it runs. A job there could fill the memory of the computer, which the limit
-/// exists to prevent.
+/// The answer that refuses an index job when the daemon runs outside the limit, when it did not
+/// start within the limit, or when scratchcrew cannot tell where it runs. A job there could fill the
+/// memory of the computer, which the limit exists to prevent.
 pub fn refusal(daemon: &Daemon) -> Option<String> {
     match daemon {
         Daemon::Unlocked(why) => Some(format!(
@@ -372,6 +426,16 @@ mod tests {
         // No daemon yet: scratchcrew starts one in the scope. No limit: every job runs.
         assert!(!refuses(Some(4000), &[], || Scopes::Work));
         assert!(!refuses(None, &[outside], || Scopes::Work));
+    }
+
+    #[test]
+    fn only_a_daemon_in_the_scope_counts() {
+        let daemon = |pid: &str| pid == "7";
+        assert_eq!(Scope::of("", "", daemon), Scope::Gone);
+        assert_eq!(Scope::of("/app.slice/graph.scope", "5\n7\n", daemon), Scope::Runs("/sys/fs/cgroup/app.slice/graph.scope".into()));
+        for (group, processes) in [("/app.slice/graph.scope", ""), ("/app.slice/graph.scope", "5\n70\n"), ("/", "1\n5\n")] {
+            assert_eq!(Scope::of(group, processes, daemon), Scope::Rest, "{group} {processes:?}");
+        }
     }
 
     #[test]

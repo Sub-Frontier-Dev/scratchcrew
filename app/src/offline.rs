@@ -293,7 +293,7 @@ fn other_copy(view: &scratchcrew_sandbox::sandbox::View, tool: &str, arguments: 
     scratchcrew_base::prompts::note(worker_dir?, "graph-other-project", &project).ok()
 }
 
-/// `scratchcrew fetch-hint`. Each hint names code_index, which cannot work while scratchcrew refuses index jobs.
+/// `scratchcrew fetch-hint`. Each hint names code_index, which cannot work while a daemon outside the memory limit stops index jobs.
 fn fetch_hint(command: &str) -> Result<i32> {
     let tool = scratchcrew_index::index::Indexer::from_env(Default::default())?.tool;
     if !scratchcrew_index::index::memory::refuses_jobs(&tool) {

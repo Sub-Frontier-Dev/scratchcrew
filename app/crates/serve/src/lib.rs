@@ -162,7 +162,7 @@ impl App {
         }
         let input: Input = parse(&self.worker_dir, arguments)?;
         // A worker that guesses the paths of source files gets errors, so the note goes on an error too.
-        // The note names code_index, so none goes out while scratchcrew refuses index jobs.
+        // The note names code_index, so none goes out while a daemon outside the memory limit stops index jobs.
         let hint = scratchcrew_webcache::source_fetch::classify(&input.url)
             .filter(|_| !index::memory::refuses_jobs(&self.index.tool))
             .map_or(String::new(), |fetch| format!("\n\n{}", fetch.hint()));

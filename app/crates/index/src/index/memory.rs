@@ -31,7 +31,7 @@ const FILES_PER_MB: u64 = 2;
 const SCOPE: &str = "scratchcrew-graph.scope";
 const DAEMON_ARG: &str = "--cbm-daemon-internal";
 /// The longest start of the daemon. On a slow computer, it takes many seconds.
-const START_LIMIT: Duration = Duration::from_secs(30);
+pub(super) const START_LIMIT: Duration = Duration::from_secs(30);
 /// The longest wait for an answer of systemd.
 const SYSTEMD_LIMIT: Duration = Duration::from_secs(10);
 /// The longest wait for the end of a scope without a daemon.

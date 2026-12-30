@@ -61,7 +61,9 @@ impl Live {
         let lines = BufReader::new(child.stdout.take().context("no output of the graph program")?).lines();
         let mut live = Live { child, stdin, lines, next: 0 };
         let hello = json!({"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "scratchcrew", "version": env!("CARGO_PKG_VERSION")}});
-        live.request("initialize", hello).await.context("the graph program does not speak MCP")?;
+        // It waits for the daemon, which can start only now.
+        let first = tokio::time::timeout(super::memory::START_LIMIT, live.request("initialize", hello)).await;
+        first.context("the graph program did not start in time")?.context("the graph program does not speak MCP")?;
         live.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).await?;
         Ok(live)
     }
@@ -181,6 +183,10 @@ impl Pool {
             return None;
         }
         let _permit = self.free.acquire().await.ok()?;
+        // Another query can have found that out during the wait.
+        if self.is_broken() {
+            return None;
+        }
         // The permit leaves at least one slot free.
         let mut slot = self.slots.iter().find_map(|s| s.try_lock().ok())?;
         if slot.is_none() {
@@ -286,6 +292,13 @@ for line in sys.stdin:
         without.hold(&plain).await;
         assert!(without.slots[0].lock().await.is_none());
         assert_eq!(std::fs::read_to_string(dir.join("plain.starts")).unwrap(), "start\n");
+        // The query without a permit waits for the others, and then starts no process that would fail as theirs did.
+        let queue = Pool::default();
+        let silent = program(&dir, "silent", "#!/bin/sh\necho start >> \"$0.starts\"\nsleep 0.5\nexit 1\n");
+        let query = async || queue.call(&silent, "search_graph", &json!({})).await;
+        const { assert!(SESSIONS == 4, "one query more than slots") };
+        tokio::join!(query(), query(), query(), query(), query());
+        assert_eq!(std::fs::read_to_string(dir.join("silent.starts")).unwrap().lines().count(), SESSIONS);
         // A start can fail for a moment only, as during an update of the program.
         let later = Pool { pause: std::time::Duration::ZERO, ..Pool::default() };
         later.hold(&dir.join("not-there-yet")).await;

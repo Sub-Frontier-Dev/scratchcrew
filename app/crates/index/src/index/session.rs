@@ -51,13 +51,12 @@ struct Live {
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     next: u64,
-    stays: Stays,
     /// The time of the last answer, or of the start.
     used: std::time::Instant,
 }
 
 impl Live {
-    async fn start(tool: &Path, stays: Stays) -> Result<Live> {
+    async fn start(tool: &Path) -> Result<Live> {
         let mut child = tokio::process::Command::new(tool)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -67,7 +66,7 @@ impl Live {
             .with_context(|| format!("cannot run {}", tool.display()))?;
         let stdin = child.stdin.take().context("no input of the graph program")?;
         let lines = BufReader::new(child.stdout.take().context("no output of the graph program")?).lines();
-        let mut live = Live { child, stdin, lines, next: 0, stays, used: std::time::Instant::now() };
+        let mut live = Live { child, stdin, lines, next: 0, used: std::time::Instant::now() };
         let hello = json!({"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "scratchcrew", "version": env!("CARGO_PKG_VERSION")}});
         // It waits for the daemon, which can start only now.
         let first = tokio::time::timeout(super::memory::START_LIMIT, live.request("initialize", hello)).await;
@@ -172,7 +171,7 @@ impl Pool {
         let Ok(mut slot) = taken else { return };
         let runs = slot.as_mut().is_some_and(|live| matches!(live.child.try_wait(), Ok(None)));
         if !runs {
-            *slot = self.start(tool, Stays::Always).await;
+            *slot = self.start(tool).await;
         }
     }
 
@@ -189,8 +188,8 @@ impl Pool {
     }
 
     /// A new process for a slot. After a start that failed, none is tried for a while.
-    async fn start(&self, tool: &Path, stays: Stays) -> Option<Live> {
-        match Live::start(tool, stays).await {
+    async fn start(&self, tool: &Path) -> Option<Live> {
+        match Live::start(tool).await {
             Ok(live) => Some(live),
             Err(error) => {
                 tracing::warn!("the graph program runs no server for queries, so each query starts it: {error:#}");
@@ -220,10 +219,10 @@ impl Pool {
         let mut slot = self.free_slot()?;
         if slot.is_none() && !self.is_broken() {
             let stays = look().await.map_err(|error| tracing::warn!("no new process of the graph program starts: {error:#}")).ok()?;
-            *slot = self.start(tool, stays).await;
-            if stays == Stays::UntilIdle && slot.is_some() {
+            *slot = self.start(tool).await;
+            if let Some(live) = slot.as_ref().filter(|_| stays == Stays::UntilIdle) {
                 let of = tokio::sync::OwnedMutexGuard::mutex(&slot);
-                tokio::spawn(end_when_idle(Arc::downgrade(of), self.free.clone(), self.idle));
+                tokio::spawn(end_when_idle(Arc::downgrade(of), live.child.id(), self.free.clone(), self.idle));
             }
         }
         let live = slot.as_mut()?;
@@ -244,23 +243,23 @@ impl Pool {
     }
 }
 
-/// Ends the process of a slot when no question came for `idle`. A question that was given up counts too, because
-/// this looks at the process and not at the question.
-async fn end_when_idle(slot: std::sync::Weak<Mutex<Option<Live>>>, free: Arc<tokio::sync::Semaphore>, idle: Duration) {
+/// Ends the process `pid` of a slot when no question came for `idle`. A question that was given up counts too,
+/// because this looks at the process and not at the question.
+async fn end_when_idle(slot: std::sync::Weak<Mutex<Option<Live>>>, pid: Option<u32>, free: Arc<tokio::sync::Semaphore>, idle: Duration) {
+    let mut rest = idle;
     loop {
-        tokio::time::sleep(idle).await;
+        tokio::time::sleep(rest).await;
         // The look takes a slot like a query, so it needs a permit too.
         let Ok(_permit) = free.acquire().await else { return };
         let Some(slot) = slot.upgrade() else { return };
+        rest = idle;
         // A slot that is in use has a question.
         let Ok(mut held) = slot.try_lock() else { continue };
-        match held.as_ref() {
-            Some(live) if live.stays == Stays::UntilIdle && live.used.elapsed() < idle => {}
-            Some(live) if live.stays == Stays::UntilIdle => {
-                *held = None;
-                return;
-            }
-            Some(_) | None => return,
+        let Some(live) = held.as_ref().filter(|live| live.child.id() == pid) else { return };
+        rest = idle.saturating_sub(live.used.elapsed());
+        if rest.is_zero() {
+            *held = None;
+            return;
         }
     }
 }
@@ -408,7 +407,7 @@ for line in sys.stdin:
         assert_eq!(std::fs::read_to_string(dir.join("silent.starts")).unwrap().lines().count(), SESSIONS);
         let half = Pool::default();
         // The process does not have to be the first one.
-        *half.slots[2].lock().await = Some(Live::start(&server, Stays::Always).await.unwrap());
+        *half.slots[2].lock().await = Some(Live::start(&server).await.unwrap());
         *half.broken.lock().unwrap() = Some(std::time::Instant::now());
         assert!(half.call(&server, "search_graph", &json!({}), ready).await.is_some(), "the process that runs still answers");
         // A start can fail for a moment only, as during an update of the program.

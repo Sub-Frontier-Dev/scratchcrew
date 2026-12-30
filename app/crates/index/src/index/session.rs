@@ -127,6 +127,21 @@ impl Pool {
         self.request(tool, "tools/call", json!({"name": name, "arguments": input})).await
     }
 
+    /// Keep one process running, if none runs yet. The daemon of the graph program ends with its last client,
+    /// unless it is a permanent one, and a build with many jobs then waits for a new daemon again and again.
+    pub async fn hold(&self, tool: &Path) {
+        if self.broken.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        // A slot that is in use has a process that runs or starts.
+        let [first, ..] = &self.slots;
+        let Ok(mut slot) = first.try_lock() else { return };
+        let runs = slot.as_mut().is_some_and(|live| matches!(live.child.try_wait(), Ok(None)));
+        if !runs {
+            *slot = Live::start(tool).await.map_err(|error| tracing::debug!("no process of the graph program stays: {error:#}")).ok();
+        }
+    }
+
     /// True if the list of [`Pool::tools`] is there, so that it starts no process.
     pub fn has_tools(&self) -> bool {
         self.listed.initialized()
@@ -234,5 +249,25 @@ for line in sys.stdin:
         let without = Pool::default();
         assert!(without.call(&plain, "search_graph", &json!({})).await.is_none());
         assert!(without.broken.load(std::sync::atomic::Ordering::Relaxed), "it does not try again for each query");
+    }
+
+    #[tokio::test]
+    async fn one_process_stays_for_all_jobs_until_it_ends() {
+        let dir = Folder::new("scratchcrew-session");
+        let server = program(&dir, "server", SERVER);
+        let pool = Pool::default();
+        let pid = async || text(&pool.call(&server, "search_graph", &json!({})).await.unwrap()).split_once(' ').unwrap().0.to_string();
+        let held = async || pool.slots[0].lock().await.as_ref().and_then(|live| live.child.id()).map(|id| id.to_string());
+        tokio::join!(pool.hold(&server), pool.hold(&server), pool.hold(&server));
+        let first = held().await.unwrap();
+        pool.hold(&server).await;
+        assert_eq!(pid().await, first, "a query uses the process that stays");
+        pool.slots[0].lock().await.as_mut().unwrap().child.kill().await.unwrap();
+        pool.hold(&server).await;
+        assert_ne!(held().await.unwrap(), first, "a new process follows one that ended");
+        // Without a server, the job goes on alone.
+        let without = Pool::default();
+        without.hold(&program(&dir, "plain", "#!/bin/sh\nexit 1\n")).await;
+        assert!(without.slots[0].lock().await.is_none());
     }
 }

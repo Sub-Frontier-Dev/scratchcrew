@@ -44,7 +44,7 @@ impl Computer {
         }
         let run = format!("case \"$*\" in\n*' daemon start') echo '{STARTED}' >> '{}'\n{start} ;;\n*) {probe} ;;\nesac", log.display());
         scratchcrew_testing::script(&home.join("bin/systemd-run"), &format!("#!/bin/sh\n{run}\n")).unwrap();
-        scratchcrew_testing::script(&home.join("bin/systemctl"), "#!/bin/sh\n[ ! -e \"${0%/*}/group\" ] || cat \"${0%/*}/group\"\n").unwrap();
+        scratchcrew_testing::script(&home.join("bin/systemctl"), "#!/bin/sh\ncat \"${0%/*}/group\" 2>/dev/null\nexit 0\n").unwrap();
         let version = "[ \"$1\" = --version ] && { echo codebase-memory-mcp 99.0.0; exit; }";
         let answer = format!("echo \"graph $*\" >> '{}'\necho '{{}}'", log.display());
         scratchcrew_testing::script(&home.join("bin/graph"), &format!("#!/bin/sh\n{version}\n{answer}\n")).unwrap();
@@ -113,6 +113,25 @@ fn a_systemd_that_hangs_holds_no_question_for_long_and_refuses_a_job() {
     });
     assert!(asked.count("graph") > 0 && asked.took < Duration::from_secs(40), "{:?} {:?}", asked.took, asked.calls);
     assert!(job.count(JOB) == 0 && job.said.contains("systemd gave no answer"), "{:?} {}", job.calls, job.said);
+}
+
+/// Without a permanent daemon, the daemon ends with its last client, and each job then waits for a new one.
+#[test]
+fn a_process_of_the_graph_program_stays_during_the_jobs_where_no_daemon_is_permanent() {
+    for (probe, limit, stays) in [("exit 1", "4000", true), ("exit 0", "0", true), ("exit 0", "4000", false)] {
+        let computer = Computer::new(probe, WORKS);
+        // The job ends when the process is there, or after a while.
+        let job = format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo codebase-memory-mcp 99.0.0; exit; }}\necho \"graph $*\" >> '{log}'\n[ $# = 0 ] && exit\n\
+             n=0; until grep -qx 'graph ' '{log}' || [ $n = {tries} ]; do n=$((n+1)); sleep 0.1; done\necho '{{}}'\n",
+            log = computer.log.display(),
+            tries = if stays { 100 } else { 5 },
+        );
+        scratchcrew_testing::script(&computer.home.join("bin/graph"), &job).unwrap();
+        let done = computer.run("index", limit);
+        assert!(done.count(JOB) > 0, "{probe}, {limit}: {:?}", done.calls);
+        assert_eq!(done.calls.iter().any(|call| call == "graph "), stays, "{probe}, {limit}: {:?}", done.calls);
+    }
 }
 
 #[test]

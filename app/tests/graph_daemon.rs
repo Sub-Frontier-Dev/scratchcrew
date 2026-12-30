@@ -81,6 +81,22 @@ fn the_daemon_starts_once_in_its_limit_before_each_question_and_each_job() {
     }
 }
 
+/// The end of the daemon, such as at its memory limit, takes the process that answers the questions with it. The
+/// next process would start a daemon of its own outside the limit, and each later job would then be refused.
+#[test]
+fn a_daemon_that_ends_during_a_question_starts_again_in_its_limit() {
+    let computer = Computer::new("exit 0", &format!("{WORKS}\necho $! > \"${{0%/*}}/pid\""));
+    let graph = format!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo codebase-memory-mcp 99.0.0; exit; }}\necho \"graph $*\" >> '{}'\n\
+         [ $# = 0 ] && {{ cd \"${{0%/*}}\"; kill \"$(cat pid)\"; rm group; exit; }}\necho '{{}}'\n",
+        computer.log.display()
+    );
+    scratchcrew_testing::script(&computer.home.join("bin/graph"), &graph).unwrap();
+    let done = computer.run("clean", "4000");
+    let of_interest: Vec<&str> = done.calls.iter().map(|call| call.split(" --json").next().unwrap_or_default()).take(4).collect();
+    assert_eq!(of_interest, [STARTED, "graph ", STARTED, "graph cli"], "{:?}", done.calls);
+}
+
 #[test]
 fn a_failed_start_refuses_a_job_and_lets_a_question_pass() {
     for (start, why) in [("exit 1", "the start of the daemon failed"), ("exit 0", "the daemon ended at once")] {

@@ -395,7 +395,8 @@ impl Indexer {
 
     async fn run(&self, name: &str, input: Value) -> Result<ToolAnswer> {
         // Only a job that builds a graph can need much memory. A question gets its answer from any daemon.
-        let daemon = if name == "index_repository" {
+        let builds = name == "index_repository";
+        let mut daemon = if builds {
             let daemon = self.daemon().await;
             if let Some(refusal) = memory::refusal(&daemon) {
                 return Err(memory::Refused(refusal).into());
@@ -415,6 +416,11 @@ impl Indexer {
                 bail!("the graph tool refused {name}: {}", answer.text());
             }
             return Ok(answer);
+        }
+        if !builds {
+            // The process that did not answer can have ended together with the daemon. The next one would then
+            // start a daemon outside the limit, which refuses each later job.
+            daemon = self.daemon_for_question().await?;
         }
         let stops_before = memory::stops(&daemon);
         let what = Named::deserialize(&input).unwrap_or_default().repo_path.0.unwrap_or_else(|| name.to_string());

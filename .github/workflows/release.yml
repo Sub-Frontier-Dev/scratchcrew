@@ -68,6 +68,18 @@ jobs:
             exit 1
           fi
           echo "version=$version" >>"$GITHUB_OUTPUT"
+      - name: Take the message of the release
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        # A person writes it, because a list of pull requests does not tell a user what changed for them.
+        run: |
+          notes=".github/releases/$VERSION.md"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "::error::$notes is missing or empty. Write the message of the release into it."
+            exit 1
+          fi
+          mkdir out
+          cp "$notes" out/notes.md
       - name: Allow unprivileged user namespaces
         # Ubuntu 24.04 blocks them through AppArmor, and the build of the image without root needs them.
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -82,7 +94,6 @@ jobs:
           # The program in the image finds the files that it ships with.
           podman run --rm "$image" scratchcrew gitignore Rust | grep "^# --- Rust ---" >/dev/null
           podman run --rm "$image" crewhand --version
-          mkdir out
           podman save --output out/image.tar "$image"
       - name: Build the program
         working-directory: app
@@ -135,10 +146,10 @@ jobs:
           name: release
           path: out
       - name: Publish the release
-        # A version before 1.0.0 and a version with a suffix, such as 1.2.0-rc.1, is a prerelease.
+        # Only a version with a suffix, such as 1.2.0-rc.1, is a prerelease. A number below 1.0.0 already says that things can change.
         run: |
-          set -- "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
-          case "$VERSION" in 0.* | *-*) set -- "$@" --prerelease ;; esac
+          set -- "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file out/notes.md
+          case "$VERSION" in *-*) set -- "$@" --prerelease ;; esac
           gh release create "$@" out/*.tar.gz out/*.tar.gz.sha256
       - name: Push the container image
         run: |

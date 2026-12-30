@@ -152,7 +152,8 @@ for name in $(sed -n 's/.*FetchContent_Declare(\([a-z0-9]*\).*/\1/p' "$2/CMakeLi
         echo "url(s)=https://example.org/$name-9.1.0.zip" > "$4/CMakeFiles/fc-stamp/$name/$name-urlinfo.txt"
         [ -e AT/archive ] && echo "url(s)='file://AT/archive'" > "$4/CMakeFiles/fc-stamp/$name/$name-urlinfo.txt"
     fi
-    [ -e "$4/CMakeFiles/fc-stamp/$name/$name-patch" ] || { touch "$4/CMakeFiles/fc-stamp/$name/$name-download" "$4/CMakeFiles/fc-stamp/$name/$name-patch"; sleep 0.02; }
+    # Sources with the time of the end of the download count as changed after it. CMake is slower than one step of the clock.
+    [ -e "$4/CMakeFiles/fc-stamp/$name/$name-patch" ] || { sleep 0.02; touch "$4/CMakeFiles/fc-stamp/$name/$name-download" "$4/CMakeFiles/fc-stamp/$name/$name-patch"; sleep 0.02; }
     # The step of the patch failed.
     [ "$name" = half ] && rm "$4/CMakeFiles/fc-stamp/$name/$name-patch"
     echo "FETCHCONTENT_SOURCE_DIR_$(echo $name | tr a-z A-Z):PATH=" >> "$4/CMakeCache.txt"

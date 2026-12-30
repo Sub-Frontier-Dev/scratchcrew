@@ -133,12 +133,26 @@ impl Pool {
         if self.broken.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
+        // Without a free permit, each slot serves a query, so processes run.
+        let Ok(_permit) = self.free.try_acquire() else { return };
         // A slot that is in use has a process that runs or starts.
         let [first, ..] = &self.slots;
         let Ok(mut slot) = first.try_lock() else { return };
         let runs = slot.as_mut().is_some_and(|live| matches!(live.child.try_wait(), Ok(None)));
         if !runs {
-            *slot = Live::start(tool).await.map_err(|error| tracing::debug!("no process of the graph program stays: {error:#}")).ok();
+            *slot = self.start(tool).await;
+        }
+    }
+
+    /// A new process for a slot. After a start that failed, no further one is tried.
+    async fn start(&self, tool: &Path) -> Option<Live> {
+        match Live::start(tool).await {
+            Ok(live) => Some(live),
+            Err(error) => {
+                tracing::warn!("the graph program runs no server for queries, so each query starts it: {error:#}");
+                self.broken.store(true, std::sync::atomic::Ordering::Relaxed);
+                None
+            }
         }
     }
 
@@ -163,14 +177,7 @@ impl Pool {
         // The permit leaves at least one slot free.
         let mut slot = self.slots.iter().find_map(|s| s.try_lock().ok())?;
         if slot.is_none() {
-            match Live::start(tool).await {
-                Ok(live) => *slot = Some(live),
-                Err(error) => {
-                    tracing::warn!("the graph program runs no server for queries, so each query starts it: {error:#}");
-                    self.broken.store(true, std::sync::atomic::Ordering::Relaxed);
-                    return None;
-                }
-            }
+            *slot = self.start(tool).await;
         }
         let live = slot.as_mut()?;
         match live.request(method, params).await {
@@ -265,9 +272,29 @@ for line in sys.stdin:
         pool.slots[0].lock().await.as_mut().unwrap().child.kill().await.unwrap();
         pool.hold(&server).await;
         assert_ne!(held().await.unwrap(), first, "a new process follows one that ended");
-        // Without a server, the job goes on alone.
+        // Without a server, the job goes on alone, and the next ones start none again.
         let without = Pool::default();
-        without.hold(&program(&dir, "plain", "#!/bin/sh\nexit 1\n")).await;
+        let plain = program(&dir, "plain", "#!/bin/sh\necho start >> \"$0.starts\"\nexit 1\n");
+        without.hold(&plain).await;
+        without.hold(&plain).await;
         assert!(without.slots[0].lock().await.is_none());
+        assert_eq!(std::fs::read_to_string(dir.join("plain.starts")).unwrap(), "start\n");
+    }
+
+    #[tokio::test]
+    async fn each_query_gets_a_process_while_the_one_that_stays_starts() {
+        let dir = Folder::new("scratchcrew-session");
+        // No process starts before the test lets it, so all queries come during the start.
+        program(&dir, "real", SERVER);
+        let server = program(&dir, "server", "#!/bin/sh\nwhile [ -d \"${0%/*}\" ] && [ ! -e \"$0.go\" ]; do sleep 0.05; done\nexec \"${0%/*}/real\"\n");
+        let pool = Pool::default();
+        let query = async || pool.call(&server, "search_graph", &json!({})).await;
+        let go = async {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            std::fs::write(dir.join("server.go"), "").unwrap();
+        };
+        const { assert!(SESSIONS == 4, "one query for each slot") };
+        let ((), (), one, two, three, four) = tokio::join!(pool.hold(&server), go, query(), query(), query(), query());
+        assert!([&one, &two, &three, &four].into_iter().all(Option::is_some), "{one:?} {two:?} {three:?} {four:?}");
     }
 }

@@ -362,6 +362,11 @@ impl Indexer {
         }
     }
 
+    /// The look before a new process for questions.
+    async fn may_start(&self) -> Result<()> {
+        self.daemon_for_question().await.map(drop)
+    }
+
     /// The same for a job, which waits until the daemon runs or its start failed.
     async fn daemon(&self) -> memory::Daemon {
         let (limit, tool, state) = (self.memory.clone(), self.tool.clone(), self.layout().state());
@@ -377,7 +382,7 @@ impl Indexer {
             tracing::warn!("no list of the graph tools: {e:#}");
             return Vec::new();
         }
-        self.graph.tools(&self.tool).await
+        self.graph.tools(&self.tool, || self.may_start()).await
     }
 
     pub async fn graph_text(&self, name: &str, input: Value) -> Result<String> {
@@ -410,7 +415,7 @@ impl Indexer {
         } else {
             self.daemon_for_question().await?
         };
-        if let Some(answer) = self.graph.call(&self.tool, name, &input).await {
+        if let Some(answer) = self.graph.call(&self.tool, name, &input, || self.may_start()).await {
             let answer = ToolAnswer::of(marked::cut(answer));
             if answer.refused() {
                 bail!("the graph tool refused {name}: {}", answer.text());

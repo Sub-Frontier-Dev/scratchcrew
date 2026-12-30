@@ -103,6 +103,8 @@ pub struct Pool {
     /// One permit for each slot, so that a query waits for any free slot, not for one that a
     /// long query holds.
     free: tokio::sync::Semaphore,
+    /// Held while somebody picks a slot, so that a look at all slots hides none from another query.
+    picks: std::sync::Mutex<()>,
     /// The last start that failed. No process starts again for `pause` after it, so that a program that runs no
     /// server does not cost each query a try.
     broken: std::sync::Mutex<Option<std::time::Instant>>,
@@ -112,7 +114,14 @@ pub struct Pool {
 
 impl Default for Pool {
     fn default() -> Pool {
-        Pool { slots: Default::default(), free: tokio::sync::Semaphore::new(SESSIONS), broken: Default::default(), pause: super::memory::AGAIN, listed: Default::default() }
+        Pool {
+            slots: Default::default(),
+            free: tokio::sync::Semaphore::new(SESSIONS),
+            picks: Default::default(),
+            broken: Default::default(),
+            pause: super::memory::AGAIN,
+            listed: Default::default(),
+        }
     }
 }
 
@@ -125,11 +134,14 @@ impl std::fmt::Debug for Pool {
 impl Pool {
     /// The answer of a read-only tool, in the form of `codebase-memory-mcp cli --json`: the
     /// result of `tools/call`. None if no process can serve it, so that the caller starts one.
-    pub async fn call(&self, tool: &Path, name: &str, input: &Value) -> Option<Value> {
+    ///
+    /// `look` makes sure that the daemon runs where it must. It runs directly before each start of a process, which
+    /// would else start a daemon itself, and after a failure no process starts.
+    pub async fn call<L: Future<Output = Result<()>>>(&self, tool: &Path, name: &str, input: &Value, look: impl Fn() -> L) -> Option<Value> {
         if !READ_TOOLS.contains(&name) {
             return None;
         }
-        self.request(tool, "tools/call", json!({"name": name, "arguments": input})).await
+        self.request(tool, "tools/call", json!({"name": name, "arguments": input}), look).await
     }
 
     /// Keep one process running, if none runs yet. The daemon of the graph program ends with its last client,
@@ -142,11 +154,23 @@ impl Pool {
         let Ok(_permit) = self.free.try_acquire() else { return };
         // A slot that is in use has a process that runs or starts.
         let [first, ..] = &self.slots;
-        let Ok(mut slot) = first.try_lock() else { return };
+        let taken = {
+            let _pick = self.picks.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            first.try_lock()
+        };
+        let Ok(mut slot) = taken else { return };
         let runs = slot.as_mut().is_some_and(|live| matches!(live.child.try_wait(), Ok(None)));
         if !runs {
             *slot = self.start(tool).await;
         }
+    }
+
+    /// A slot that no query uses, one with a process first: after a start that failed, only such a slot can answer.
+    fn free_slot(&self) -> Option<tokio::sync::MutexGuard<'_, Option<Live>>> {
+        let _pick = self.picks.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut free: Vec<_> = self.slots.iter().filter_map(|slot| slot.try_lock().ok()).collect();
+        let at = free.iter().position(|slot| slot.is_some()).unwrap_or_default();
+        (at < free.len()).then(|| free.swap_remove(at))
     }
 
     fn is_broken(&self) -> bool {
@@ -170,20 +194,24 @@ impl Pool {
         self.listed.initialized()
     }
 
-    pub async fn tools(&self, tool: &Path) -> Vec<Value> {
+    /// `look` is that of [`Pool::call`].
+    pub async fn tools<L: Future<Output = Result<()>>>(&self, tool: &Path, look: impl Fn() -> L) -> Vec<Value> {
         let listed = self.listed.get_or_try_init(|| async {
-            let answer = self.request(tool, "tools/list", json!({})).await.ok_or(())?;
+            let answer = self.request(tool, "tools/list", json!({}), &look).await.ok_or(())?;
             Tools::deserialize(&answer).map(|listed| listed.tools).map_err(|_no_list| ())
         });
         listed.await.cloned().unwrap_or_default()
     }
 
-    async fn request(&self, tool: &Path, method: &str, params: Value) -> Option<Value> {
+    async fn request<L: Future<Output = Result<()>>>(&self, tool: &Path, method: &str, params: Value, look: impl Fn() -> L) -> Option<Value> {
         let _permit = self.free.acquire().await.ok()?;
         // The permit leaves at least one slot free.
-        let mut slot = self.slots.iter().find_map(|s| s.try_lock().ok())?;
-        // A start that failed says nothing about a process that runs.
+        let mut slot = self.free_slot()?;
         if slot.is_none() && !self.is_broken() {
+            if let Err(error) = look().await {
+                tracing::warn!("no new process of the graph program starts: {error:#}");
+                return None;
+            }
             *slot = self.start(tool).await;
         }
         let live = slot.as_mut()?;
@@ -253,16 +281,46 @@ for line in sys.stdin:
         let dir = Folder::new("scratchcrew-session");
         let server = program(&dir, "server", SERVER);
         let pool = Pool::default();
-        let first = text(&pool.call(&server, "search_graph", &json!({"project": "p"})).await.unwrap());
-        let second = text(&pool.call(&server, "search_code", &json!({"project": "p"})).await.unwrap());
+        let first = text(&pool.call(&server, "search_graph", &json!({"project": "p"}), ready).await.unwrap());
+        let second = text(&pool.call(&server, "search_code", &json!({"project": "p"}), ready).await.unwrap());
         let (pid, _) = first.split_once(' ').unwrap();
         assert_eq!(second, format!("{pid} 2"), "the second query reaches the same process");
-        assert!(pool.call(&server, "index_repository", &json!({})).await.is_none(), "a job that builds a graph never goes here");
-        assert_eq!(pool.tools(&server).await[0]["name"], "search_graph");
+        assert!(pool.call(&server, "index_repository", &json!({}), ready).await.is_none(), "a job that builds a graph never goes here");
+        assert_eq!(pool.tools(&server, ready).await[0]["name"], "search_graph");
         let plain = program(&dir, "plain", "#!/bin/sh\nexit 1\n");
         let without = Pool::default();
-        assert!(without.call(&plain, "search_graph", &json!({})).await.is_none());
+        assert!(without.call(&plain, "search_graph", &json!({}), ready).await.is_none());
         assert!(without.is_broken(), "it does not try again for each query");
+    }
+
+    async fn ready() -> Result<()> {
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_look_at_the_daemon_comes_directly_before_each_start_of_a_process() {
+        let dir = Folder::new("scratchcrew-session");
+        let looks = std::sync::atomic::AtomicUsize::new(0);
+        let look = async || {
+            looks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        };
+        let seen = || looks.load(std::sync::atomic::Ordering::Relaxed);
+        // Each process answers nothing and ends after a while. The query without a permit starts one after that.
+        let pool = Pool { pause: std::time::Duration::ZERO, ..Pool::default() };
+        let ends = program(&dir, "ends", "#!/bin/sh\necho start >> \"$0.starts\"\nsleep 0.3\nexit 1\n");
+        let query = async || pool.call(&ends, "search_graph", &json!({}), look).await;
+        tokio::join!(query(), query(), query(), query(), query());
+        assert_eq!((seen(), std::fs::read_to_string(dir.join("ends.starts")).unwrap().lines().count()), (5, 5));
+        // A process that runs needs no look, and a look that fails starts none.
+        let server = program(&dir, "server", SERVER);
+        let pool = Pool::default();
+        assert!(pool.call(&server, "search_graph", &json!({}), async || bail!("no daemon")).await.is_none());
+        assert!(pool.slots[0].lock().await.is_none() && !pool.is_broken());
+        for _ in 0..2 {
+            pool.call(&server, "search_graph", &json!({}), look).await.unwrap();
+        }
+        assert_eq!(seen(), 6);
     }
 
     #[tokio::test]
@@ -270,7 +328,7 @@ for line in sys.stdin:
         let dir = Folder::new("scratchcrew-session");
         let server = program(&dir, "server", SERVER);
         let pool = Pool::default();
-        let pid = async || text(&pool.call(&server, "search_graph", &json!({})).await.unwrap()).split_once(' ').unwrap().0.to_string();
+        let pid = async || text(&pool.call(&server, "search_graph", &json!({}), ready).await.unwrap()).split_once(' ').unwrap().0.to_string();
         let held = async || pool.slots[0].lock().await.as_ref().and_then(|live| live.child.id()).map(|id| id.to_string());
         tokio::join!(pool.hold(&server), pool.hold(&server), pool.hold(&server));
         let first = held().await.unwrap();
@@ -289,18 +347,19 @@ for line in sys.stdin:
         // The query without a permit waits for the others, and then starts no process that would fail as theirs did.
         let queue = Pool::default();
         let silent = program(&dir, "silent", "#!/bin/sh\necho start >> \"$0.starts\"\nsleep 0.5\nexit 1\n");
-        let query = async || queue.call(&silent, "search_graph", &json!({})).await;
+        let query = async || queue.call(&silent, "search_graph", &json!({}), ready).await;
         const { assert!(SESSIONS == 4, "one query more than slots") };
         tokio::join!(query(), query(), query(), query(), query());
         assert_eq!(std::fs::read_to_string(dir.join("silent.starts")).unwrap().lines().count(), SESSIONS);
         let half = Pool::default();
-        half.hold(&server).await;
+        // The process does not have to be the first one.
+        *half.slots[2].lock().await = Some(Live::start(&server).await.unwrap());
         *half.broken.lock().unwrap() = Some(std::time::Instant::now());
-        assert!(half.call(&server, "search_graph", &json!({})).await.is_some(), "the process that runs still answers");
+        assert!(half.call(&server, "search_graph", &json!({}), ready).await.is_some(), "the process that runs still answers");
         // A start can fail for a moment only, as during an update of the program.
         let later = Pool { pause: std::time::Duration::ZERO, ..Pool::default() };
         later.hold(&dir.join("not-there-yet")).await;
-        assert!(later.call(&server, "search_graph", &json!({})).await.is_some());
+        assert!(later.call(&server, "search_graph", &json!({}), ready).await.is_some());
     }
 
     #[tokio::test]
@@ -310,7 +369,7 @@ for line in sys.stdin:
         program(&dir, "real", SERVER);
         let server = program(&dir, "server", "#!/bin/sh\nwhile [ -d \"${0%/*}\" ] && [ ! -e \"$0.go\" ]; do sleep 0.05; done\nexec \"${0%/*}/real\"\n");
         let pool = Pool::default();
-        let query = async || pool.call(&server, "search_graph", &json!({})).await;
+        let query = async || pool.call(&server, "search_graph", &json!({}), ready).await;
         let go = async {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             std::fs::write(dir.join("server.go"), "").unwrap();

@@ -1,5 +1,6 @@
 //! The daemon of the graph program starts within the memory limit, whatever scratchcrew asks the program first,
 //! and no index job runs without the limit where one is possible.
+//! The tests need a computer with cgroup v2, as the limit itself does.
 
 use std::path::PathBuf;
 use std::process::Command;

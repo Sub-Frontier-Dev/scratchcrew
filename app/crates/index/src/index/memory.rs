@@ -183,6 +183,24 @@ pub enum Daemon {
     Unlocked(String),
 }
 
+/// How long a process of the graph program for questions stays. The daemon that it uses stays as long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stays {
+    ForQuestions,
+    /// It ends after one question, so that a daemon outside the limit ends too and the next start can work.
+    ForOne,
+}
+
+/// `failed_lately`: a start of the daemon failed a short time ago. A daemon outside the limit is then most likely one
+/// that a question started. Else it belongs to other sessions of the user, and ends with none of ours.
+fn stays(daemon: &Daemon, failed_lately: bool) -> Stays {
+    match daemon {
+        Daemon::NotStarted(_) | Daemon::Unlocked(_) => Stays::ForOne,
+        Daemon::Outside(_) if failed_lately => Stays::ForOne,
+        Daemon::Outside(_) | Daemon::Limited(_) | Daemon::Unlimited | Daemon::NoScope => Stays::ForQuestions,
+    }
+}
+
 /// The memory limit of the daemon that one indexer starts. The default is no limit.
 #[derive(Debug, Clone, Default)]
 pub struct Limit {
@@ -195,6 +213,12 @@ impl Limit {
     /// The limit of the settings.
     pub fn from_env() -> Limit {
         Limit { mb: limit_mb(), failed: Arc::default() }
+    }
+
+    /// How long a process stays that starts for a question now, with this daemon.
+    pub fn stays(&self, daemon: &Daemon) -> Stays {
+        let failed = self.failed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        stays(daemon, failed.as_ref().is_some_and(|(at, _)| at.elapsed() < AGAIN))
     }
 
     /// Make sure that the daemon of the graph program runs in the scope with the limit. If no
@@ -417,6 +441,22 @@ pub fn too_many_files(place: &str, files: usize, limit: usize, folders: &[(Strin
 mod tests {
     use super::*;
     use scratchcrew_testing::Folder;
+
+    #[test]
+    fn a_process_stays_only_beside_a_daemon_that_may_stay() {
+        let text = || "x".to_string();
+        for (daemon, failed_lately, expected) in [
+            (Daemon::Limited("/x".into()), true, Stays::ForQuestions),
+            (Daemon::Unlimited, false, Stays::ForQuestions),
+            (Daemon::NoScope, false, Stays::ForQuestions),
+            (Daemon::Outside(text()), false, Stays::ForQuestions),
+            (Daemon::Outside(text()), true, Stays::ForOne),
+            (Daemon::NotStarted(text()), true, Stays::ForOne),
+            (Daemon::Unlocked(text()), false, Stays::ForOne),
+        ] {
+            assert_eq!(stays(&daemon, failed_lately), expected, "{daemon:?} {failed_lately}");
+        }
+    }
 
     #[test]
     fn jobs_are_refused_only_while_a_daemon_runs_outside_the_scope_with_the_limit() {

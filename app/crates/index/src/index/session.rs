@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use super::memory::Stays;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -136,8 +137,8 @@ impl Pool {
     /// result of `tools/call`. None if no process can serve it, so that the caller starts one.
     ///
     /// `look` makes sure that the daemon runs where it must. It runs directly before each start of a process, which
-    /// would else start a daemon itself, and after a failure no process starts.
-    pub async fn call<L: Future<Output = Result<()>>>(&self, tool: &Path, name: &str, input: &Value, look: impl Fn() -> L) -> Option<Value> {
+    /// would else start a daemon itself, and says how long the process stays. After an error no process starts.
+    pub async fn call<L: Future<Output = Result<Stays>>>(&self, tool: &Path, name: &str, input: &Value, look: impl Fn() -> L) -> Option<Value> {
         if !READ_TOOLS.contains(&name) {
             return None;
         }
@@ -195,7 +196,7 @@ impl Pool {
     }
 
     /// `look` is that of [`Pool::call`].
-    pub async fn tools<L: Future<Output = Result<()>>>(&self, tool: &Path, look: impl Fn() -> L) -> Vec<Value> {
+    pub async fn tools<L: Future<Output = Result<Stays>>>(&self, tool: &Path, look: impl Fn() -> L) -> Vec<Value> {
         let listed = self.listed.get_or_try_init(|| async {
             let answer = self.request(tool, "tools/list", json!({}), &look).await.ok_or(())?;
             Tools::deserialize(&answer).map(|listed| listed.tools).map_err(|_no_list| ())
@@ -203,20 +204,29 @@ impl Pool {
         listed.await.cloned().unwrap_or_default()
     }
 
-    async fn request<L: Future<Output = Result<()>>>(&self, tool: &Path, method: &str, params: Value, look: impl Fn() -> L) -> Option<Value> {
+    async fn request<L: Future<Output = Result<Stays>>>(&self, tool: &Path, method: &str, params: Value, look: impl Fn() -> L) -> Option<Value> {
         let _permit = self.free.acquire().await.ok()?;
         // The permit leaves at least one slot free.
         let mut slot = self.free_slot()?;
+        let mut stays = Stays::ForQuestions;
         if slot.is_none() && !self.is_broken() {
-            if let Err(error) = look().await {
-                tracing::warn!("no new process of the graph program starts: {error:#}");
-                return None;
+            match look().await {
+                Ok(found) => stays = found,
+                Err(error) => {
+                    tracing::warn!("no new process of the graph program starts: {error:#}");
+                    return None;
+                }
             }
             *slot = self.start(tool).await;
         }
         let live = slot.as_mut()?;
         match live.request(method, params).await {
-            Ok(answer) => Some(answer),
+            Ok(answer) => {
+                if stays == Stays::ForOne {
+                    *slot = None;
+                }
+                Some(answer)
+            }
             Err(error) => {
                 tracing::warn!("a running graph program failed on {method}, so a new one starts: {error:#}");
                 if let Some(mut dead) = slot.take() {
@@ -293,8 +303,17 @@ for line in sys.stdin:
         assert!(without.is_broken(), "it does not try again for each query");
     }
 
-    async fn ready() -> Result<()> {
-        Ok(())
+    async fn for_one_question(pool: &Pool, server: &Path) {
+        let one = async || Ok(Stays::ForOne);
+        assert_eq!(pool.tools(server, one).await.len(), 1);
+        assert!(pool.call(server, "search_graph", &json!({}), one).await.is_some());
+        for slot in &pool.slots {
+            assert!(slot.lock().await.is_none(), "no process stays");
+        }
+    }
+
+    async fn ready() -> Result<Stays> {
+        Ok(Stays::ForQuestions)
     }
 
     #[tokio::test]
@@ -303,7 +322,7 @@ for line in sys.stdin:
         let looks = std::sync::atomic::AtomicUsize::new(0);
         let look = async || {
             looks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            Ok(())
+            Ok(Stays::ForQuestions)
         };
         let seen = || looks.load(std::sync::atomic::Ordering::Relaxed);
         // Each process answers nothing and ends after a while. The query without a permit starts one after that.
@@ -321,6 +340,9 @@ for line in sys.stdin:
             pool.call(&server, "search_graph", &json!({}), look).await.unwrap();
         }
         assert_eq!(seen(), 6);
+        // Beside a daemon that must not stay, a process answers and ends.
+        let pool = Pool::default();
+        for_one_question(&pool, &server).await;
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 <!-- The descriptions of the web tools and the code index tools, the descriptions of their arguments, and the
 short answers of the tool server. Each part starts with a comment line that names it, and takes the values in
-braces. User: the tool server (app/crates/serve/src/lib.rs). -->
+braces. User: the tool server (app/crates/serve/src). -->
 <!-- part tool-and-the-browser-did-not -->
 {REASON}, and the browser did not help: {E}
 <!-- part tool-host-challenged -->

@@ -14,7 +14,11 @@ const FILES: [(&str, &str, &[&str]); 3] = [
             include_str!("../crates/plan/src/plan/head.rs"),
         ],
     ),
-    (include_str!("../../worker/prompts/tools.md"), "tools.md", &[include_str!("../crates/serve/src/lib.rs")]),
+    (
+        include_str!("../../worker/prompts/tools.md"),
+        "tools.md",
+        &[include_str!("../crates/serve/src/lib.rs"), include_str!("../crates/serve/src/graph.rs"), include_str!("../crates/serve/src/tools.rs")],
+    ),
     (include_str!("../../worker/prompts/catalog.md"), "catalog.md", &[include_str!("../crates/index/src/index/catalog.rs")]),
 ];
 

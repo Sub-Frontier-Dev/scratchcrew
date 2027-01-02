@@ -3,6 +3,8 @@ short answers of the tool server. Each part starts with a comment line that name
 braces. User: the tool server (app/crates/serve/src/lib.rs). -->
 <!-- part tool-and-the-browser-did-not -->
 {REASON}, and the browser did not help: {E}
+<!-- part tool-host-challenged -->
+this site recently showed a challenge that did not clear. A person must solve it at {VIEWER} before web_fetch can read it again. Use search results and other sources for now.
 <!-- part tool-give-library-or-source-not -->
 give library or source, not both
 <!-- part tool-is-not-a-work-tree -->

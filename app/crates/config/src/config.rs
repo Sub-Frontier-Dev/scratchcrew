@@ -33,6 +33,8 @@ pub struct Config {
     pub challenge_hold_secs: u64,
     pub challenge_settle_secs: u64,
     pub search_min_interval_ms: u64,
+    /// Ordered SearXNG engine groups tried in sequence when earlier tiers fail with unresponsive engines.
+    pub search_engine_tiers: Vec<SearchEngineTier>,
     pub notify: bool,
     pub deploy_dir: PathBuf,
     pub worker_dir: PathBuf,
@@ -519,6 +521,42 @@ pub struct BrowserSlot {
     pub viewer: String,
 }
 
+/// One validated SearXNG engine group for `search_engine_tiers`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Vec<String>")]
+pub struct SearchEngineTier {
+    joined: String,
+}
+
+impl SearchEngineTier {
+    /// The comma-separated engine names formatted for SearXNG's `engines` query parameter.
+    pub fn joined(&self) -> &str {
+        &self.joined
+    }
+}
+
+impl TryFrom<Vec<String>> for SearchEngineTier {
+    type Error = String;
+
+    fn try_from(engines: Vec<String>) -> Result<SearchEngineTier, String> {
+        if engines.is_empty() {
+            return Err("search_engine_tiers entry cannot be empty, remove [] or add at least one engine name".into());
+        }
+        let mut seen = Vec::with_capacity(engines.len());
+        for engine in &engines {
+            let trimmed = engine.trim();
+            if trimmed.is_empty() || trimmed != engine || engine.contains(',') || engine.chars().any(char::is_control) {
+                return Err(format!("invalid engine \"{engine}\" in search_engine_tiers: use a non-empty name with no leading or trailing spaces, commas or control characters"));
+            }
+            if seen.iter().any(|existing: &&str| *existing == engine) {
+                return Err(format!("duplicate engine \"{engine}\" in one search_engine_tiers entry: list each engine once per group"));
+            }
+            seen.push(engine.as_str());
+        }
+        Ok(SearchEngineTier { joined: engines.join(",") })
+    }
+}
+
 /// The graphics card of the browsers, as the setting `gpu` names it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
@@ -609,6 +647,7 @@ impl Default for Config {
             challenge_hold_secs: Config::DEFAULT_CHALLENGE_HOLD_SECS,
             challenge_settle_secs: Config::DEFAULT_CHALLENGE_SETTLE_SECS,
             search_min_interval_ms: Config::DEFAULT_SEARCH_MIN_INTERVAL_MS,
+            search_engine_tiers: Vec::new(),
             notify: true,
             deploy_dir: shipped().join("deploy"),
             worker_dir: shipped().join("worker"),
@@ -775,6 +814,21 @@ mod tests {
             assert!(error.contains("use auto, amd, intel or a /dev/dri path"), "{unknown}: {error}");
         }
         assert_eq!(config.browsers.len(), 2);
+        assert!(config.search_engine_tiers.is_empty());
+        let valid: Config = toml::from_str("search_engine_tiers = [[\"duckduckgo\", \"bing\"], [\"brave\"]]").unwrap();
+        assert_eq!(valid.search_engine_tiers.iter().map(SearchEngineTier::joined).collect::<Vec<_>>(), ["duckduckgo,bing", "brave"]);
+        for bad in [
+            "search_engine_tiers = [[]]",
+            "search_engine_tiers = [[\"\"]]",
+            "search_engine_tiers = [[\" bing\"]]",
+            "search_engine_tiers = [[\"bing \"]]",
+            "search_engine_tiers = [[\"a,b\"]]",
+            "search_engine_tiers = [[\"a\\nb\"]]",
+            "search_engine_tiers = [[\"bing\", \"bing\"]]",
+            "search_engine_tiers = [[\"bing\"], []]",
+        ] {
+            assert!(toml::from_str::<Config>(bad).is_err(), "{bad} should fail");
+        }
         assert!(!config.web_cache.enabled);
         let config: Config = toml::from_str("[web_cache]\nenabled = true\nmax_age_hours = 2").unwrap();
         assert!(config.web_cache.enabled);

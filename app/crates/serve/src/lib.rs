@@ -60,7 +60,7 @@ impl App {
         let guard = Arc::new(Guard::new(&config.allow_hosts));
         Ok(Arc::new(App {
             token,
-            search: Search::new(&config.searxng_url, Duration::from_millis(config.search_min_interval_ms))?,
+            search: Search::new(&config.searxng_url, Duration::from_millis(config.search_min_interval_ms), &config.search_engine_tiers)?,
             fetcher: Fetcher::new(guard.clone())?,
             pool: Pool::new(config, guard),
             worker_dir: config.worker_dir.clone(),
@@ -72,19 +72,27 @@ impl App {
     }
 
     async fn page(&self, url: &str) -> Result<Arc<Page>, Unread> {
-        self.fetcher
-            .cache
-            .try_get_with(url.to_string(), async {
-                match self.fetcher.read(url).await? {
-                    Outcome::Page(page) => Ok(Arc::new(page)),
-                    Outcome::NeedsBrowser { reason, reach } => match self.pool.read_page(url).await {
-                        Ok(page) => Ok(Arc::new(page)),
-                        Err(e) => Err(Unread { text: self.texts.say("tool-and-the-browser-did-not", &[("REASON", &reason), ("E", &e)]), reach: Some(reach) }),
-                    },
+        let read_browser = |reason: Option<String>, reach: Option<reach::Outcome>| async move {
+            match self.pool.read_page(url).await {
+                Ok(page) => Ok(Arc::new(page)),
+                Err(browser::ReadPageError::Challenged { viewer }) => Err(Unread { text: self.texts.say("tool-host-challenged", &[("VIEWER", &viewer)]), reach: None }),
+                Err(browser::ReadPageError::Failed(e)) => {
+                    Err(Unread { text: reason.as_deref().map_or(e.clone(), |r| self.texts.say("tool-and-the-browser-did-not", &[("REASON", &r), ("E", &e)])), reach })
                 }
-            })
-            .await
-            .map_err(|e: Arc<Unread>| e.as_ref().clone())
+            }
+        };
+        let state = self.pool.challenge_state(url);
+        let load = async {
+            match state {
+                Some(browser::ChallengeState::Skip { viewer }) => Err(Unread { text: self.texts.say("tool-host-challenged", &[("VIEWER", &viewer)]), reach: None }),
+                Some(browser::ChallengeState::BrowserOnly) => read_browser(None, None).await,
+                None => match self.fetcher.read(url).await? {
+                    Outcome::Page(page) => Ok(Arc::new(page)),
+                    Outcome::NeedsBrowser { reason, reach } => read_browser(Some(reason), Some(reach)).await,
+                },
+            }
+        };
+        self.fetcher.cache.try_get_with(url.to_string(), load).await.map_err(|e: Arc<Unread>| e.as_ref().clone())
     }
 
     /// A page from the cache, or over the web while the way to the web is not closed. Each call that

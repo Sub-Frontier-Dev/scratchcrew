@@ -25,6 +25,45 @@ pub const ALLOWED: [&str; 9] =
 const CALL_TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_OUTPUT: usize = 30_000;
 const NOTICE_EVERY: Duration = Duration::from_secs(600);
+const CHALLENGE_RECHECK: Duration = Duration::from_secs(60);
+
+/// What the pool remembers about recent unsolvable challenges on a site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChallengeState {
+    /// Wait before probing again so parallel calls do not repeat the challenge immediately.
+    Skip { viewer: String },
+    /// Skip plain HTTP and check the browser again to see if a person solved the challenge.
+    BrowserOnly,
+}
+
+/// Why `Pool::read_page` did not return a page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadPageError {
+    /// The site is still in its challenge cooldown; no browser call was made.
+    Challenged {
+        viewer: String,
+    },
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+struct Challenged {
+    viewer: String,
+    recheck_at: Instant,
+    until: Instant,
+    /// True when recorded by `read_in`, so `read_page` may re-probe its own held slot.
+    from_reader: bool,
+}
+
+fn classify_challenge(entry: &Challenged, now: Instant) -> Option<ChallengeState> {
+    if now >= entry.until {
+        None
+    } else if now < entry.recheck_at || !entry.from_reader {
+        Some(ChallengeState::Skip { viewer: entry.viewer.clone() })
+    } else {
+        Some(ChallengeState::BrowserOnly)
+    }
+}
 
 type Connection = RunningService<RoleClient, ()>;
 
@@ -48,6 +87,7 @@ pub struct Pool {
     slots: Vec<Slot>,
     leases: Mutex<Vec<Option<Lease>>>,
     notices: Mutex<HashMap<usize, Instant>>,
+    challenges: Mutex<HashMap<String, Challenged>>,
     tools: OnceCell<Vec<Tool>>,
     guard: Arc<Guard>,
     idle: Duration,
@@ -80,6 +120,7 @@ impl Pool {
             leases: Mutex::new(slots.iter().map(|_| None).collect()),
             slots,
             notices: Default::default(),
+            challenges: Default::default(),
             tools: OnceCell::new(),
             guard,
             idle: Duration::from_secs(config.lease_idle_secs),
@@ -262,12 +303,16 @@ impl Pool {
             return Ok(CallToolResult::success(vec![ContentBlock::text("Browser released.")]));
         }
         arguments.remove("filename");
-        if let Some(value) = arguments.get("url") {
+        let requested_url = if let Some(value) = arguments.get("url") {
             let raw = value.as_str().ok_or("url must be text")?;
             // Send the address as we parsed it, so the browser cannot read it differently.
             let url = self.guard.check(raw).await?;
-            arguments.insert("url".into(), Value::String(url.to_string()));
-        }
+            let normalized = url.to_string();
+            arguments.insert("url".into(), Value::String(normalized.clone()));
+            Some(normalized)
+        } else {
+            None
+        };
         if name == "browser_type" {
             arguments.insert("slowly".into(), Value::Bool(true));
         }
@@ -285,7 +330,7 @@ impl Pool {
         }
         let result = self.call(slot, name, arguments).await?;
         let failed = result.is_error == Some(true);
-        let mut text = self.with_snapshot(slot, text_of(&result)).await;
+        let text = self.with_snapshot(slot, text_of(&result)).await;
 
         if let Some(page) = line_value(&text, "- Page URL: ")
             && page.starts_with("http")
@@ -296,22 +341,38 @@ impl Pool {
             return Err(format!("the page moved to an address that is not allowed. {e}"));
         }
 
-        let mut note = String::new();
-        if !failed && challenge_in(&text) {
-            tokio::time::sleep(self.settle).await;
-            let again = self.call(slot, "browser_snapshot", JsonObject::new()).await?;
-            text = text_of(&again);
-            if challenge_in(&text) {
-                self.hold_for_person(slot);
-                note = format!(
-                    "\n\nA person must solve this challenge. Browser screen: {}\nYour browser stays reserved. Call browser_snapshot again later.",
-                    self.slot(slot).settings.viewer
-                );
-            }
-        }
+        let (text, note) = self.check_challenge(slot, failed, requested_url.as_deref(), text).await?;
         let text = format!("{}{note}", marked(&shorten(text)));
         let content = vec![ContentBlock::text(text)];
         Ok(if failed { CallToolResult::error(content) } else { CallToolResult::success(content) })
+    }
+
+    async fn check_challenge(&self, slot: usize, failed: bool, requested: Option<&str>, mut text: String) -> Result<(String, String), String> {
+        if failed {
+            return Ok((text, String::new()));
+        }
+        let clear = |page_url: Option<&str>| {
+            for addr in [requested, page_url].into_iter().flatten().filter(|u| u.starts_with("http")) {
+                self.clear_challenge(addr);
+            }
+        };
+        if !challenge_in(&text) {
+            clear(line_value(&text, "- Page URL: ").as_deref());
+            return Ok((text, String::new()));
+        }
+        tokio::time::sleep(self.settle).await;
+        let again = self.call(slot, "browser_snapshot", JsonObject::new()).await?;
+        text = text_of(&again);
+        let page_url = line_value(&text, "- Page URL: ");
+        if !challenge_in(&text) {
+            clear(page_url.as_deref());
+            return Ok((text, String::new()));
+        }
+        let urls: Vec<&str> = [requested, page_url.as_deref()].into_iter().flatten().filter(|u| u.starts_with("http")).collect();
+        self.hold_for_person(slot, &urls, false);
+        let note =
+            format!("\n\nA person must solve this challenge. Browser screen: {}\nYour browser stays reserved. Call browser_snapshot again later.", self.slot(slot).settings.viewer);
+        Ok((text, note))
     }
 
     /// Playwright MCP can link a snapshot file inside its container. Agents cannot
@@ -329,34 +390,64 @@ impl Pool {
         }
     }
 
-    fn hold_for_person(&self, slot: usize) {
+    pub fn challenge_state(&self, address: &str) -> Option<ChallengeState> {
+        let site = crate::reach::site(address)?;
+        let now = Instant::now();
+        let mut table = self.challenges.lock().unwrap_or_else(|p| p.into_inner());
+        table.retain(|_, entry| entry.until > now);
+        table.get(&site).and_then(|entry| classify_challenge(entry, now))
+    }
+
+    fn clear_challenge(&self, address: &str) {
+        if let Some(site) = crate::reach::site(address) {
+            self.challenges.lock().unwrap_or_else(|p| p.into_inner()).remove(&site);
+        }
+    }
+
+    fn is_held(&self, slot: usize) -> bool {
+        let now = Instant::now();
+        self.table().get(slot).and_then(Option::as_ref).is_some_and(|lease| lease.held_until > now)
+    }
+
+    fn hold_for_person(&self, slot: usize, addresses: &[&str], from_reader: bool) {
         let now = Instant::now();
         if let Some(lease) = self.table().get_mut(slot).and_then(Option::as_mut) {
             lease.held_until = now + self.hold;
         }
+        let viewer = self.slot(slot).settings.viewer.clone();
+        let mut table = self.challenges.lock().unwrap_or_else(|p| p.into_inner());
+        table.retain(|_, entry| entry.until > now);
+        let recheck_at = now + CHALLENGE_RECHECK.min(self.hold);
+        let until = now + self.hold;
+        for site in addresses.iter().filter_map(|addr| crate::reach::site(addr)) {
+            table.insert(site, Challenged { viewer: viewer.clone(), recheck_at, until, from_reader });
+        }
+        drop(table);
         let mut notices = self.notices.lock().unwrap_or_else(|p| p.into_inner());
         if notices.get(&slot).is_some_and(|last| now < *last + NOTICE_EVERY) {
             return;
         }
         notices.insert(slot, now);
-        let viewer = &self.slot(slot).settings.viewer;
         tracing::warn!("browser {} shows a challenge, solve it at {viewer}", slot + 1);
         if self.notify {
-            let sent = tokio::process::Command::new("notify-send").args(["scratchcrew: solve a browser challenge", viewer]).spawn();
+            let sent = tokio::process::Command::new("notify-send").args(["scratchcrew: solve a browser challenge", &viewer]).spawn();
             if let Err(e) = sent {
                 tracing::warn!("cannot show a desktop notice: {e}");
             }
         }
     }
 
-    pub async fn read_page(&self, address: &str) -> Result<Page, String> {
-        let url = self.guard.check(address).await?;
+    pub async fn read_page(&self, address: &str) -> Result<Page, ReadPageError> {
+        let url = self.guard.check(address).await.map_err(|e| ReadPageError::Failed(e.into()))?;
         // The same site gets the same browser again, so a solved challenge counts.
         let owner = format!("read:{}", url.host_str().unwrap_or_default());
-        let ticket = self.acquire(&owner).await?;
+        let ticket = self.acquire(&owner).await.map_err(ReadPageError::Failed)?;
         let slot = ticket.slot;
         let outcome = {
             let _operation = self.slot(slot).operation.lock().await;
+            if let Some(ChallengeState::Skip { viewer }) = self.challenge_state(url.as_str()) {
+                return Err(ReadPageError::Challenged { viewer });
+            }
             if ticket.reset {
                 #[expect(clippy::let_underscore_must_use, reason = "a slot without an open page has nothing to close")]
                 let _ = self.call(slot, "browser_close", JsonObject::new()).await;
@@ -369,10 +460,14 @@ impl Pool {
                 self.release(&owner).await;
                 Ok(page)
             }
-            Ok(None) => Err(format!("the site shows a challenge. A person must solve it at {}. Then call web_fetch again.", self.slot(slot).settings.viewer)),
+            Ok(None) => {
+                Err(ReadPageError::Failed(format!("the site shows a challenge. A person must solve it at {}. Then call web_fetch again.", self.slot(slot).settings.viewer)))
+            }
             Err(e) => {
-                self.release(&owner).await;
-                Err(e)
+                if !self.is_held(slot) {
+                    self.release(&owner).await;
+                }
+                Err(ReadPageError::Failed(e))
             }
         }
     }
@@ -384,6 +479,7 @@ impl Pool {
             return Err(format!("the browser could not open {url}: {}", shorten(text_of(&opened))));
         }
         tokio::time::sleep(Duration::from_millis(1500)).await;
+        let mut last_url = String::new();
         for attempt in 0..2 {
             let read = self
                 .call(
@@ -401,16 +497,19 @@ impl Pool {
                 return Err(format!("the browser could not open {url}"));
             }
             self.guard.check(&final_url).await?;
+            last_url = final_url.clone();
             let base = final_url.clone();
             let (_, text) = tokio::task::spawn_blocking(move || fetch::extract(&html, &base)).await.map_err(|e| e.to_string())?;
             if fetch::challenge_marker(&title, &text).is_none() {
+                self.clear_challenge(&final_url);
+                self.clear_challenge(url);
                 return Ok(Some(Page { url: final_url, title, text, via: "browser", form: fetch::Form::Markdown }));
             }
             if attempt == 0 {
                 tokio::time::sleep(self.settle).await;
             }
         }
-        self.hold_for_person(slot);
+        self.hold_for_person(slot, &[url, &last_url], true);
         Ok(None)
     }
 }
@@ -512,12 +611,35 @@ mod tests {
         let ticket = pool.acquire("a").await.unwrap();
         tokio::time::advance(Duration::from_secs(1000)).await;
         assert!(pool.try_acquire("b").is_none(), "in use");
-        pool.hold_for_person(ticket.slot);
+        pool.hold_for_person(ticket.slot, &[], false);
         drop(ticket);
         tokio::time::advance(Duration::from_secs(600)).await;
         assert!(pool.try_acquire("b").is_none(), "held for a person");
         tokio::time::advance(Duration::from_secs(600)).await;
         assert!(pool.try_acquire("b").is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn challenged_hosts_skip_then_recheck_browser_only_until_solved_or_expired() {
+        let pool = pool(1);
+        let url = "https://walled.example/docs/page";
+        let redirected = "https://www.walled.example/docs/page";
+        assert_eq!(pool.challenge_state(url), None);
+        pool.hold_for_person(0, &[url, redirected], true);
+        let viewer = pool.slot(0).settings.viewer.clone();
+        assert_eq!(pool.challenge_state("https://walled.example/other"), Some(ChallengeState::Skip { viewer: viewer.clone() }));
+        assert_eq!(pool.challenge_state(redirected), Some(ChallengeState::Skip { viewer: viewer.clone() }));
+        assert_eq!(pool.challenge_state("https://open.example/page"), None);
+        tokio::time::advance(CHALLENGE_RECHECK).await;
+        assert_eq!(pool.challenge_state(url), Some(ChallengeState::BrowserOnly));
+        pool.clear_challenge(url);
+        assert_eq!(pool.challenge_state(url), None);
+        // Agent-owned challenges stay Skip until solved or expired so read_page does not grab another slot.
+        pool.hold_for_person(0, &[url], false);
+        tokio::time::advance(CHALLENGE_RECHECK).await;
+        assert_eq!(pool.challenge_state(url), Some(ChallengeState::Skip { viewer }));
+        tokio::time::advance(pool.hold).await;
+        assert_eq!(pool.challenge_state(url), None);
     }
 
     #[test]

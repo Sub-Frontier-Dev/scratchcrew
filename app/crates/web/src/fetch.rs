@@ -1,11 +1,14 @@
 //! Read one web page as Markdown, over plain HTTP. Each answer says what it found out about the way
 //! to the web (`reach::Outcome`), so that the server can tell a closed way from a site that refuses.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use reqwest::header;
+use reqwest::header::{self, HeaderName, HeaderValue};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::Instant;
 
 use crate::reach::{self, Cause};
 use scratchcrew_base::guard::{Guard, NoAddress, PublicResolver, Unchecked};
@@ -13,6 +16,13 @@ use scratchcrew_base::guard::{Guard, NoAddress, PublicResolver, Unchecked};
 const MAX_BYTES: usize = 5 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 10;
 const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+const CACHE_CAPACITY: u64 = 500;
+const CACHE_TTL: Duration = Duration::from_secs(3600);
+const HOST_MIN_INTERVAL: Duration = Duration::from_millis(800);
+const HOST_MAX_JITTER: Duration = Duration::from_millis(700);
+const DEFAULT_RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(10);
+const MAX_RETRY_AFTER_SECS: u64 = 120;
+const MAX_HOST_ENTRIES: usize = 512;
 
 #[derive(Debug, Clone)]
 pub struct Page {
@@ -112,8 +122,83 @@ const PAGE_START: usize = 2048;
 pub struct Fetcher {
     client: reqwest::Client,
     guard: Arc<Guard>,
+    pace: HostPace,
     /// Recently read pages, so that reading the next part does not load the page again.
     pub cache: moka::future::Cache<String, Arc<Page>>,
+}
+
+struct HostSlot {
+    gate: Arc<Semaphore>,
+    next_allowed: Instant,
+}
+
+/// Serializes HTTP fetches per host with a jittered pause and rate-limit cooldown, while
+/// different hosts run in parallel.
+struct HostPace {
+    slots: Mutex<HashMap<String, HostSlot>>,
+    min_interval: Duration,
+    max_jitter: Duration,
+}
+
+/// A delay between `min` and `min + max_jitter`, so repeated requests do not fire on a fixed beat.
+pub(crate) fn jittered_interval(min: Duration, max_jitter: Duration, sample: u64) -> Duration {
+    let range = u64::try_from(max_jitter.as_millis()).unwrap_or(u64::MAX);
+    if range == 0 {
+        return min;
+    }
+    let extra = match range.checked_add(1) {
+        Some(span) => sample % span,
+        None => sample,
+    };
+    min.saturating_add(Duration::from_millis(extra))
+}
+
+/// Parses an integer-second `Retry-After` header, clamped to `MAX_RETRY_AFTER_SECS`.
+fn retry_after(headers: &header::HeaderMap) -> Option<Duration> {
+    let raw = headers.get(header::RETRY_AFTER)?.to_str().ok()?.trim();
+    let secs = raw.parse::<u64>().ok()?;
+    Some(Duration::from_secs(secs.clamp(1, MAX_RETRY_AFTER_SECS)))
+}
+
+impl HostPace {
+    fn new(min_interval: Duration, max_jitter: Duration) -> HostPace {
+        HostPace { slots: Mutex::new(HashMap::new()), min_interval, max_jitter }
+    }
+
+    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<String, HostSlot>> {
+        self.slots.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    async fn reserve(&self, site: &str) -> Result<OwnedSemaphorePermit, String> {
+        let now = Instant::now();
+        let gate = {
+            let mut slots = self.table();
+            if slots.len() >= MAX_HOST_ENTRIES && !slots.contains_key(site) {
+                slots.retain(|_, slot| slot.next_allowed > now || Arc::strong_count(&slot.gate) > 1);
+            }
+            slots.entry(site.to_string()).or_insert_with(|| HostSlot { gate: Arc::new(Semaphore::new(1)), next_allowed: now }).gate.clone()
+        };
+        let permit = gate.clone().acquire_owned().await.map_err(|e| e.to_string())?;
+        let wait_until = {
+            let mut slots = self.table();
+            let now = Instant::now();
+            let slot = slots.entry(site.to_string()).or_insert_with(|| HostSlot { gate: gate.clone(), next_allowed: now });
+            let start = slot.next_allowed.max(now);
+            slot.next_allowed = start + jittered_interval(self.min_interval, self.max_jitter, rand::random::<u64>());
+            start
+        };
+        if wait_until > Instant::now() {
+            tokio::time::sleep_until(wait_until).await;
+        }
+        Ok(permit)
+    }
+
+    fn cooldown(&self, site: &str, delay: Duration) {
+        let until = Instant::now() + delay;
+        let mut slots = self.table();
+        let slot = slots.entry(site.to_string()).or_insert_with(|| HostSlot { gate: Arc::new(Semaphore::new(1)), next_allowed: until });
+        slot.next_allowed = slot.next_allowed.max(until);
+    }
 }
 
 /// A client that reaches only the addresses that `guard` allows, and leaves redirects to [`follow`].
@@ -129,19 +214,18 @@ pub fn client(guard: &Arc<Guard>, agent: &str) -> reqwest::Result<reqwest::Clien
 
 impl Fetcher {
     pub fn new(guard: Arc<Guard>) -> reqwest::Result<Fetcher> {
+        Fetcher::with_pace(guard, HOST_MIN_INTERVAL, HOST_MAX_JITTER)
+    }
+
+    fn with_pace(guard: Arc<Guard>, min_interval: Duration, max_jitter: Duration) -> reqwest::Result<Fetcher> {
         let client = client(&guard, USER_AGENT)?;
-        let cache = moka::future::Cache::builder().max_capacity(100).time_to_live(Duration::from_secs(600)).build();
-        Ok(Fetcher { client, guard, cache })
+        let cache = moka::future::Cache::builder().max_capacity(CACHE_CAPACITY).time_to_live(CACHE_TTL).build();
+        Ok(Fetcher { client, guard, pace: HostPace::new(min_interval, max_jitter), cache })
     }
 
     /// Read a page over HTTP.
     pub async fn read(&self, address: &str) -> Result<Outcome, Unread> {
-        let ready = |request: reqwest::RequestBuilder| {
-            request
-                .header(header::ACCEPT, "text/html,application/xhtml+xml,text/markdown,text/plain,application/json;q=0.9,*/*;q=0.8")
-                .header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
-        };
-        let (url, response) = match follow(&self.client, &self.guard, address, ready).await {
+        let (url, response, permit) = match follow_with_pace(&self.client, &self.guard, Some(&self.pace), address, browser_headers).await {
             Ok(found) => found,
             Err(Failure::Refused(why)) => return Err(Unread { text: why, reach: None }),
             Err(Failure::Unreachable(why, cause)) => return Err(Unread { text: why, reach: Some(reach::Outcome::Failed(cause)) }),
@@ -149,7 +233,16 @@ impl Fetcher {
         };
         let status = response.status();
         if matches!(status.as_u16(), 403 | 429 | 503) {
+            if matches!(status.as_u16(), 429 | 503)
+                && let Some(site) = reach::site(url.as_str())
+            {
+                let delay = retry_after(response.headers()).or_else(|| (status.as_u16() == 429).then_some(DEFAULT_RATE_LIMIT_COOLDOWN));
+                if let Some(delay) = delay {
+                    self.pace.cooldown(&site, delay);
+                }
+            }
             let cause = Cause::of_answer(status.as_u16(), &page_start(response).await);
+            drop(permit);
             return Ok(Outcome::NeedsBrowser { reason: format!("the site answered {status}"), reach: reach::Outcome::Failed(cause) });
         }
         if !status.is_success() {
@@ -161,6 +254,7 @@ impl Fetcher {
             return Err(Unread::of_site(text));
         }
         let (kind, body) = text_of(&url, response, MAX_BYTES).await.map_err(Unread::of_site)?;
+        drop(permit);
         if !kind.contains("html") {
             return Ok(Outcome::Page(Page { url: url.to_string(), title: String::new(), text: body, via: "http", form: Form::Plain }));
         }
@@ -202,6 +296,17 @@ impl Failure {
     }
 }
 
+fn browser_headers(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    request
+        .header(header::ACCEPT, "text/html,application/xhtml+xml,text/markdown,text/plain,application/json;q=0.9,*/*;q=0.8")
+        .header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+        .header(header::UPGRADE_INSECURE_REQUESTS, "1")
+        .header(HeaderName::from_static("sec-fetch-dest"), HeaderValue::from_static("document"))
+        .header(HeaderName::from_static("sec-fetch-mode"), HeaderValue::from_static("navigate"))
+        .header(HeaderName::from_static("sec-fetch-site"), HeaderValue::from_static("none"))
+        .header(HeaderName::from_static("sec-fetch-user"), HeaderValue::from_static("?1"))
+}
+
 /// Ask an address, and follow its redirects. Each one passes the address rules again. `ready` adds the
 /// headers of a request. The client must not follow redirects itself.
 pub async fn follow(
@@ -210,8 +315,22 @@ pub async fn follow(
     address: &str,
     ready: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
 ) -> Result<(url::Url, reqwest::Response), Failure> {
+    follow_with_pace(client, guard, None, address, ready).await.map(|(url, response, _)| (url, response))
+}
+
+async fn follow_with_pace(
+    client: &reqwest::Client,
+    guard: &Guard,
+    pace: Option<&HostPace>,
+    address: &str,
+    ready: impl Fn(reqwest::RequestBuilder) -> reqwest::RequestBuilder,
+) -> Result<(url::Url, reqwest::Response, Option<OwnedSemaphorePermit>), Failure> {
     let mut url = guard.check(address).await.map_err(Failure::of_check)?;
     for _ in 0..=MAX_REDIRECTS {
+        let permit = match (pace, reach::site(url.as_str())) {
+            (Some(pace), Some(site)) => Some(pace.reserve(&site).await.map_err(|e| Failure::NoAnswer(e, Cause::NoConnection))?),
+            (None, _) | (_, None) => None,
+        };
         let response = ready(client.get(url.clone())).send().await.map_err(|e| {
             let chain = error_chain(&e);
             let cause = Cause::of_request(&e);
@@ -223,8 +342,9 @@ pub async fn follow(
             }
         })?;
         if !response.status().is_redirection() {
-            return Ok((url, response));
+            return Ok((url, response, permit));
         }
+        drop(permit);
         let target = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).and_then(|v| url.join(v).ok());
         let target = target.ok_or_else(|| Failure::Refused(format!("{url} sent a redirect without a usable target")))?;
         url = guard.check(target.as_str()).await.map_err(Failure::of_check)?;
@@ -416,6 +536,99 @@ pub fn find(text: &str, word: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jittered_interval_stays_within_bounds() {
+        assert_eq!(jittered_interval(Duration::from_millis(800), Duration::ZERO, 123), Duration::from_millis(800));
+        assert_eq!(jittered_interval(Duration::from_millis(800), Duration::from_millis(700), 0), Duration::from_millis(800));
+        assert_eq!(jittered_interval(Duration::from_millis(800), Duration::from_millis(700), 700), Duration::from_millis(1500));
+        assert_eq!(jittered_interval(Duration::from_millis(800), Duration::from_millis(700), 701), Duration::from_millis(800));
+        assert_eq!(jittered_interval(Duration::from_millis(800), Duration::MAX, 42), Duration::from_millis(842));
+    }
+
+    #[test]
+    fn retry_after_parses_and_clamps_seconds() {
+        let headers = |value: &str| {
+            let mut map = header::HeaderMap::new();
+            map.insert(header::RETRY_AFTER, HeaderValue::from_str(value).unwrap());
+            map
+        };
+        assert_eq!(retry_after(&header::HeaderMap::new()), None);
+        assert_eq!(retry_after(&headers("0")), Some(Duration::from_secs(1)));
+        assert_eq!(retry_after(&headers(" 15 ")), Some(Duration::from_secs(15)));
+        assert_eq!(retry_after(&headers("9999")), Some(Duration::from_secs(MAX_RETRY_AFTER_SECS)));
+        assert_eq!(retry_after(&headers("Wed, 21 Oct 2027 07:28:00 GMT")), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn host_pace_spaces_same_host_and_keeps_other_hosts_free() {
+        let pace = HostPace::new(Duration::from_millis(500), Duration::ZERO);
+        let start = Instant::now();
+        let first = pace.reserve("a.example:443").await.unwrap();
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        // A different host does not wait on the first host.
+        drop(pace.reserve("b.example:443").await.unwrap());
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        drop(first);
+        // The same host waits for the minimum interval.
+        drop(pace.reserve("a.example:443").await.unwrap());
+        assert_eq!(start.elapsed(), Duration::from_millis(500));
+        // A cooldown pushes the next request further out.
+        pace.cooldown("a.example:443", Duration::from_secs(10));
+        drop(pace.reserve("a.example:443").await.unwrap());
+        assert_eq!(start.elapsed(), Duration::from_millis(10_500));
+    }
+
+    #[tokio::test]
+    async fn fetch_keeps_rate_limits_escalating_and_uses_fetcher_pace() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = axum::Router::new().route("/limited", axum::routing::get(|| async { (axum::http::StatusCode::TOO_MANY_REQUESTS, [("retry-after", "30")], "slow down") }));
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let fetcher = Fetcher::with_pace(Arc::new(Guard::new(&[format!("127.0.0.1:{port}")])), Duration::ZERO, Duration::ZERO).unwrap();
+        let Ok(Outcome::NeedsBrowser { reason, .. }) = fetcher.read(&format!("http://127.0.0.1:{port}/limited")).await else {
+            panic!("429 should still escalate to the browser");
+        };
+        assert!(reason.contains("429"), "{reason}");
+        let site = format!("127.0.0.1:{port}");
+        let next = fetcher.pace.table().get(&site).unwrap().next_allowed;
+        assert!(next > Instant::now() + Duration::from_secs(20), "Retry-After cooldown should be recorded");
+        // Cooldown is still recorded even if the entry was absent.
+        fetcher.pace.table().clear();
+        fetcher.pace.cooldown(&site, Duration::from_secs(15));
+        assert!(fetcher.pace.table().get(&site).unwrap().next_allowed > Instant::now() + Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn concurrent_fetch_waits_for_rate_limit_cooldown_from_first_response() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = hits.clone();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let app = axum::Router::new().route(
+            "/once",
+            axum::routing::get(move || {
+                let n = counter.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if n == 0 {
+                        (axum::http::StatusCode::TOO_MANY_REQUESTS, [("retry-after", "1")], "slow down")
+                    } else {
+                        (axum::http::StatusCode::OK, [("retry-after", "0")], "ok")
+                    }
+                }
+            }),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let fetcher = Arc::new(Fetcher::with_pace(Arc::new(Guard::new(&[format!("127.0.0.1:{port}")])), Duration::ZERO, Duration::ZERO).unwrap());
+        let url = format!("http://127.0.0.1:{port}/once");
+        let start = Instant::now();
+        let (a, b) = tokio::join!(fetcher.read(&url), fetcher.read(&url));
+        assert!(matches!(a, Ok(Outcome::NeedsBrowser { .. })));
+        assert!(b.is_ok());
+        assert!(start.elapsed() >= Duration::from_millis(900), "second request should wait for Retry-After: {:?}", start.elapsed());
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+    }
 
     #[tokio::test]
     async fn a_failed_request_names_its_cause_from_the_typed_error() {

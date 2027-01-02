@@ -207,6 +207,7 @@ In `[sandbox]` and `[hooks]`, a path that starts with `~/` starts in your home f
 | `challenge_hold_secs` | `900` | How long a browser stays reserved for a person who solves a challenge |
 | `challenge_settle_secs` | `8` | How long scratchcrew waits before it reads a page with a challenge again |
 | `search_min_interval_ms` | `1500` | The shortest time between two searches |
+| `search_engine_tiers` | `[]` | Groups of SearXNG engine names, such as `[["duckduckgo", "bing"], ["brave"]]`. scratchcrew tries the next group when an earlier group returns no results because its engines failed, and skips a failed group for a short time. Name only engines that your SearXNG server enables. `[]` uses the default engines of SearXNG. |
 | `notify` | `true` | Show a desktop notice when a person must solve a challenge |
 | `deploy_dir`, `worker_dir` | the folders `deploy` and `worker` of a release file or of the container image, else those of the source tree that the program was built in | Where the files of the containers and the files of the workers are. If you move these folders, set them. |
 
